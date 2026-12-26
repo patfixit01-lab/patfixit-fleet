@@ -23,8 +23,9 @@ def upgrade() -> None:
         sa.Column("gone_at", time),
         sa.Column("ignored", sa.Boolean, nullable=False),
     )
+    op.create_index("uq_inventory", "inventory", ["host_id", "kind", "name"], unique=True)
     op.create_index(
-        "uq_inventory", "inventory", ["host_id", "kind", "name"], unique=True, postgresql_nulls_not_distinct=True
+        "uq_inventory_devices", "inventory", ["kind", "name"], unique=True, postgresql_where=sa.text("host_id IS NULL")
     )
     op.create_table(
         "discovery_events",

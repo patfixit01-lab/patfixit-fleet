@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from fleet import alerts, catalog, discovery, poller
 from fleet.auth import now
@@ -183,6 +184,12 @@ def test_a_server_that_moved_to_another_address_is_noticed(admin, one, join, db)
     discovery.scan()
     moved = [c for c in admin.call("GET", "/discovery/changes").json() if "192.168.1.243" in c["detail"]]
     assert len(moved) == 1 and moved[0]["name"] == "pi-1"
+
+
+def test_a_device_exists_only_once(one, db):
+    db.add(Item(host_id=None, kind="device", name=NAS, data={}, first_seen=now(), last_seen=now()))
+    with pytest.raises(IntegrityError):
+        db.flush()
 
 
 def test_exceptions_and_interval(admin, one, db, add_user):

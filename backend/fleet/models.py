@@ -2,7 +2,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import BigInteger, ForeignKey, Index, LargeBinary, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, ForeignKey, Index, LargeBinary, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -113,7 +113,9 @@ class Item(Base):
     """Something that exists on a server, or a device in the network (without a server). Stays for a while when gone."""
     __tablename__ = "inventory"
     __table_args__ = (
-        Index("uq_inventory", "host_id", "kind", "name", unique=True, postgresql_nulls_not_distinct=True),)
+        Index("uq_inventory", "host_id", "kind", "name", unique=True),
+        # A device has no server, and the index above takes each empty one for another.
+        Index("uq_inventory_devices", "kind", "name", unique=True, postgresql_where=text("host_id IS NULL")))
     id: Mapped[int] = mapped_column(primary_key=True)
     host_id: Mapped[int | None] = mapped_column(ForeignKey("hosts.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(16))  # server, container, project, service, unit, interface, guest, device
