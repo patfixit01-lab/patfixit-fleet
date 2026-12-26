@@ -11,9 +11,9 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import delete, select, text
@@ -24,7 +24,8 @@ from .auth import ROLES, Caller, Db, Reader, client_ip, now, problem
 from .db import get_engine
 from .models import Host, Operation
 from .poller import KeyChanged, Target, Trouble
-from .reports import clean
+from .reports import AGENT_VERSION, clean
+from .servers import agent_of
 
 log = logging.getLogger("fleet.operations")
 router = APIRouter(prefix="/api/v1")
@@ -51,6 +52,9 @@ ACTIONS = {
     "container.start": Action("Start", "container", "operator", False, "Starts this container."),
     "container.restart": Action("Restart", "container", "operator", False, "It is away for a moment."),
     "container.stop": Action("Stop", "container", "operator", True, "It stays off until someone starts it."),
+    "service.start": Action("Start service", "service", "operator", False, "Starts this service."),
+    "service.stop": Action("Stop service", "service", "operator", True,
+                           "It stays off until someone starts it, or until the server restarts."),
     "service.restart": Action("Restart service", "service", "operator", True, "The service is away for a moment."),
     "app.deploy": Action("Install", "app", "admin", True,
                          "PatFixIt downloads and starts this app. It installs Docker first if that is missing."),
@@ -74,6 +78,7 @@ ACTIONS = {
                             "Someone has to switch it on again by hand. Fleet can't tell when it is safe to unplug.",
                             ((0, "The server began to switch off. Fleet can't tell when it is safe to unplug."),)),
 }
+NEWER = ("service.start", "service.stop")  # servers with the first version of the program don't know these
 ENDED = ("succeeded", "failed", "unknown")
 # Good for many servers at once. Restarting or switching off all of them by mistake would be too easy.
 SEVERAL = ("apps.check", "apps.backup", "host.diagnose", "apps.update", "host.cleanup")
@@ -342,6 +347,12 @@ def controlled(db: Session, host_id: int, caller: Caller) -> Host:
     return h
 
 
+def newest(h: Host) -> None:
+    if agent_of(h) < AGENT_VERSION:
+        raise problem(409, "old_program", f"Fleet's program on {h.name} is older and doesn't know this. Connect the "
+                      "server again with \"Add server\".")
+
+
 def show(op: Operation, output: bool = False) -> dict[str, Any]:
     data = {"id": op.id, "host_id": op.host_id, "host": op.host_name, "action": op.action,
             "label": ACTIONS[op.action].label if op.action in ACTIONS else op.action, "target": op.target,
@@ -391,6 +402,8 @@ def start(host_id: int, body: NewOperation, c: Reader, request: Request, db: Db)
     # The server first, so that a look-only server says so instead of asking for a code.
     h = controlled(db, host_id, c)
     allowed(body.action, body.target, c)
+    if body.action in NEWER:
+        newest(h)
     db.execute(delete(Operation).where(Operation.created_at < now() - timedelta(days=KEEP_DAYS)))
     op = create(db, h, c, client_ip(request), body.action, body.target)
     db.commit()
@@ -449,10 +462,15 @@ def apps(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
 
 
 @router.get("/hosts/{host_id}/containers/{name}/logs")
-def container_logs(host_id: int, name: str, c: Reader, request: Request, db: Db) -> dict[str, str]:
+def container_logs(host_id: int, name: str, c: Reader, request: Request, db: Db,
+                   lines: Annotated[int | None, Query(ge=1, le=2000)] = None) -> dict[str, str]:
     h = controlled(db, host_id, c)
+    if lines:
+        newest(h)
     t = poller.target_of(h)
     if not request.headers.get("x-background"):  # logs can hold private things, so it is written down who looked
         audit.write(db, c.name, client_ip(request), "logs.read", f"{h.name}: {clean(name)}")
     db.commit()
-    return {"text": plain(str(ask_once(t, do="logs", target=name).get("text", "")))[-KEEP_OUTPUT:]}
+    body: dict[str, Any] = {"do": "view", "name": "docker.logs", "target": name, "lines": lines} if lines else \
+                           {"do": "logs", "target": name}
+    return {"text": plain(str(ask_once(t, **body).get("text", "")))[-KEEP_OUTPUT:]}

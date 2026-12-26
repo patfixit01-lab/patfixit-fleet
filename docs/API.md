@@ -25,9 +25,14 @@ api $FLEET/hosts                                      # servers with load, disk 
 api $FLEET/hosts/1                                    # one server with containers and history
 api $FLEET/hosts/1/apps                               # apps in the catalog, and what is installed
 api $FLEET/hosts/1/containers/patfixit_ntfy/logs      # last 300 lines
+api $FLEET/running                                    # every app on every server
+api $FLEET/hosts/1/services                           # services of one server
+api "$FLEET/hosts/1/containers/patfixit_ntfy/logs?lines=50"
 api $FLEET/actions                                    # what this token may start
 
 api -X POST $FLEET/hosts/1/operations -d '{"action": "container.restart", "target": "patfixit_ntfy"}'
+api -X POST $FLEET/hosts/1/console -d '{"line": "docker ps"}'      # look only. For changes use operations
+api -X POST $FLEET/hosts/1/refresh                    # read this server now
 api -X POST $FLEET/operations -d '{"action": "apps.backup", "host_ids": [1, 2, 3]}'
 api $FLEET/operations/ID                              # state and output
 ```

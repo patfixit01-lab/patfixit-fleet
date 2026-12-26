@@ -3,6 +3,7 @@ Usage: python e2e.py URL SETUP_CODE SCREENSHOT_FOLDER [--join]
 With --join it also connects THIS machine to Fleet, with the real command. Needs sudo and an SSH server.
 """
 import re
+import subprocess
 import sys
 import time
 
@@ -13,6 +14,7 @@ from playwright.sync_api import expect, sync_playwright
 url, setup_code, shots = sys.argv[1:4]
 PASSWORD = "correct horse battery"
 problems: list[str] = []
+secrets: dict[str, str] = {}
 
 
 def watch(page):
@@ -46,7 +48,7 @@ def password_login(page, name, password=PASSWORD):
 
 def act(page, button, confirm, status="Done", seconds=60):
     page.get_by_role("button", name=button, exact=True).click()
-    page.get_by_role("dialog").get_by_role("button", name=confirm, exact=True).click()
+    confirm_it(page, confirm)
     expect(page.locator(".live strong").first).to_contain_text(confirm)
     state = page.locator(".live .state")
     try:
@@ -54,6 +56,83 @@ def act(page, button, confirm, status="Done", seconds=60):
     finally:
         print(f"--- {button}\n{page.locator('.live').inner_text()}")
     expect(state).to_have_text(status)
+
+
+def confirm_it(page, button):
+    """Risky actions ask for a new code when the last one is older than 5 minutes."""
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("button", name=button, exact=True).click()
+    code = dialog.get_by_label("New code from your authenticator app")
+    for _ in range(50):
+        if not dialog.count():
+            return
+        if code.count():
+            code.fill(pyotp.TOTP(secrets["boss"]).now())
+            dialog.get_by_role("button", name=button, exact=True).click()
+            break
+        page.wait_for_timeout(100)
+    expect(dialog).to_have_count(0)
+
+
+def type_command(page, line):
+    page.get_by_label("Command", exact=True).fill(line)
+    page.get_by_role("button", name="Run", exact=True).click()
+
+
+def command_center(page):
+    """The command line, and everything that runs, with an app in Docker and one outside it."""
+    page.get_by_role("link", name="Command center").click()
+    answer = page.locator(".console article").first
+    type_command(page, "docker ps")
+    expect(answer.locator("pre")).to_contain_text("patfixit-fleet-app-1", timeout=30000)
+    type_command(page, "docker inspect patfixit-fleet-db-1")
+    expect(answer.locator("pre")).to_contain_text("Mounts:", timeout=30000)
+    assert "POSTGRES" not in answer.inner_text(), "environment variables are shown"
+    type_command(page, "docker logs --tail 5 patfixit_it-tools; id")
+    expect(answer).to_contain_text("doesn't run this command")
+    type_command(page, "systemctl stop ssh")
+    confirm_it(page, "Stop service")
+    expect(page.locator(".live")).to_contain_text("needs this service", timeout=30000)
+    type_command(page, "docker restart patfixit_it-tools")
+    confirm_it(page, "Restart")
+    expect(page.locator(".live strong").first).to_contain_text("patfixit_it-tools")
+    expect(page.locator(".live .state")).to_have_text("Done", timeout=60000)
+    # Nobody told Fleet about this app. It finds it by itself.
+    app = page.locator(".containers > li", has_text="fleet-test-app")
+    expect(app).to_be_visible(timeout=60000)
+    expect(app).to_contain_text("Port 8099")
+    app.get_by_role("button", name="Logs of").click()
+    expect(app.locator(".logs pre")).to_contain_text("Serving HTTP", timeout=30000)
+    no_sideways_scroll(page, "17-all-apps")
+    app.get_by_role("button", name="Stop service").click()
+    confirm_it(page, "Stop service")
+    expect(page.locator(".live strong").first).to_contain_text("Stop service")
+    expect(page.locator(".live .state")).to_have_text("Done", timeout=60000)
+    expect(app).to_have_count(0, timeout=60000)
+    page.get_by_role("link", name="Servers", exact=True).click()
+    page.locator(".host").click()
+    page.get_by_role("button", name="Show all services").click()
+    page.get_by_label("Search services").fill("fleet-test-app")
+    act(page, "Start service fleet-test-app.service", "Start service")
+
+
+def lose_and_find_again(page):
+    """The SSH server is gone for a while. Fleet notices, and comes back alone."""
+    def sudo(*command):
+        subprocess.run(["sudo", *command], check=False)
+    before = len(problems)
+    sudo("systemctl", "stop", "ssh.socket", "ssh.service")
+    sudo("pkill", "-KILL", "-u", "patfixit-fleet")
+    page.get_by_role("link", name="Servers", exact=True).click()
+    expect(page.locator(".host .state")).to_have_text("Offline", timeout=90000)
+    page.get_by_role("link", name="Command center").click()
+    expect(page.locator(".notice.warn")).to_contain_text("doesn't answer")
+    sudo("systemctl", "start", "ssh.service")
+    expect(page.get_by_label("Command", exact=True)).to_be_visible(timeout=120000)
+    # While SSH is off, "no answer from the server" is the right answer. Nothing else is.
+    problems[before:] = [p for p in problems[before:] if "status of 502" not in p]
+    page.get_by_role("link", name="Servers", exact=True).click()
+    page.locator(".host").click()
 
 
 def control_this_machine(page):
@@ -70,6 +149,7 @@ def control_this_machine(page):
     act(page, "Start patfixit_it-tools", "Start")
     act(page, "Run a check-up", "Run a check-up", seconds=180)
     no_sideways_scroll(page, "14-control")
+    command_center(page)
     act(page, "Remove it-tools", "Remove", seconds=120)
     expect(page.get_by_role("button", name="Update it-tools")).to_have_count(0, timeout=30000)
     assert page.get_by_role("button", name="Stop patfixit-fleet-app-1").count() == 0, "Fleet offers to stop itself"
@@ -82,12 +162,12 @@ def control_this_machine(page):
     page.get_by_role("button", name="Run on 1 server").click()
     expect(page.locator(".state")).to_have_text("Done", timeout=180000)
     no_sideways_scroll(page, "16-command-center")
-    page.get_by_role("link", name="Servers").click()
+    page.get_by_role("link", name="Servers", exact=True).click()
     page.locator(".host").click()
 
 
 def connect_this_machine(desk, phone):
-    desk.get_by_role("link", name="Servers").click()
+    desk.get_by_role("link", name="Servers", exact=True).click()
     desk.get_by_role("link", name="Add server").click()
     expect(desk.get_by_label("Look and control")).to_be_checked()
     desk.get_by_role("button", name="Make a join code").click()
@@ -115,6 +195,7 @@ def connect_this_machine(desk, phone):
     no_sideways_scroll(desk, "11-server")
     if "--docker" in sys.argv:
         control_this_machine(desk)
+    lose_and_find_again(desk)
     desk.get_by_role("link", name="Overview").click()
     expect(desk.get_by_text("1 of 1")).to_be_visible(timeout=15000)
     no_sideways_scroll(desk, "12-overview-live")
@@ -149,7 +230,7 @@ with sync_playwright() as p:
     password_login(desk, "boss")
     expect(desk.locator("img.qr")).to_be_visible()
     no_sideways_scroll(desk, "2-authenticator")
-    _, codes = enroll(desk)
+    secrets["boss"], codes = enroll(desk)
     expect(desk.get_by_role("button", name="Open Fleet")).to_be_disabled()
     desk.get_by_label("I saved these codes").check()
     desk.get_by_role("button", name="Open Fleet").click()

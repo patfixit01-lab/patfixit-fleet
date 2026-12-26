@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased: 0.4.0
+
+### Added
+- **All apps on one page:** the command center shows every container of every server, and apps outside Docker that listen on the network. New ones show up by themselves.
+- **A command line** for one or many servers. It knows a fixed list of commands, and asks before it changes something.
+- **Services:** list, status, logs, start and stop. SSH, Docker, the network and others that the server or Fleet needs can't be stopped.
+- Details of a container, without its environment variables. Logs with 50 to 2000 lines.
+- "Look now" on each server, its last answer, and the version of Fleet's program on it.
+- Join codes can be cancelled.
+- The command center says why a server can't be controlled, instead of leaving it out.
+
+### Upgrade
+- The database doesn't change.
+- Connect each server again to get what is new. Until then everything from before keeps working.
+
+### Not tested
+- Apps outside Docker on systems other than Ubuntu 22.04, 24.04 and 26.04.
+- Apps that only use UDP, or only listen on the server itself, are not found.
+
 ## Unreleased: 0.3.1
 
 ### Added

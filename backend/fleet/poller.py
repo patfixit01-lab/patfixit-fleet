@@ -24,6 +24,7 @@ MAX_ANSWER = 1024 * 1024
 ACCOUNT = "patfixit-fleet"
 live: dict[int, tuple["Target", asyncssh.SSHClientConnection]] = {}  # open connections, shared with the actions
 look_again: set[int] = set()  # servers where an action just ended: read their containers right away
+try_now: set[int] = set()  # someone asked for new numbers, so don't wait, not even after failures
 logging.getLogger("asyncssh").setLevel(logging.ERROR)
 
 
@@ -140,6 +141,7 @@ async def watch(t: Target) -> None:
     try:
         while True:
             started = time.monotonic()
+            try_now.discard(t.id)
             try:
                 if connection is None:
                     connection = await connect(t)
@@ -180,7 +182,7 @@ async def watch(t: Target) -> None:
             while True:
                 rest = started + pause - time.monotonic()
                 await asyncio.sleep(min(1, max(0.1, rest)))
-                if rest <= 1 or (t.id in look_again and not failures):
+                if rest <= 1 or t.id in try_now or (t.id in look_again and not failures):
                     break
     finally:
         if connection:

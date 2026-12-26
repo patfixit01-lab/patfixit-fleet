@@ -38,7 +38,7 @@ case "$1 $name" in
   "inspect web") printf '/web\t\n' ;;
   "inspect fleet-app") printf '/fleet-app\tpatfixit-fleet\n' ;;
   "inspect abc123") printf '/web\t\n' ;;
-  "logs web") echo "log line"; echo "to stderr" >&2 ;;
+  "logs web") echo "args $*"; echo "log line"; echo "to stderr" >&2 ;;
   "restart web"|"start web"|"stop web") echo web ;;
   *) echo "No such container" >&2; exit 1 ;;
 esac

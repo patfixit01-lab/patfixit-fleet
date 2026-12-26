@@ -18,11 +18,11 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from . import audit
-from .auth import Admin, Db, Reader, check_limit, client_ip, count_attempt, now, problem
+from .auth import ROLES, Admin, Db, Reader, check_limit, client_ip, count_attempt, now, problem
 from .config import get_settings
 from .models import Host, JoinCode, Metric
-from .poller import OFFLINE_AFTER, key_context
-from .reports import clean
+from .poller import OFFLINE_AFTER, key_context, look_again, try_now
+from .reports import AGENT_VERSION, clean
 from .security import digest, encrypt, new_code, normalize_code
 
 router = APIRouter(prefix="/api/v1")
@@ -97,6 +97,14 @@ def make_join_code(s: Admin, request: Request, db: Db, body: NewCode | None = No
     return {"code": code, "command": command, "expires_at": expires}
 
 
+@router.delete("/hosts/join-code", status_code=204)
+def cancel_join_codes(s: Admin, request: Request, db: Db) -> None:
+    """All of them: only their hashes are known, so one can't be told from another."""
+    db.execute(delete(JoinCode))
+    audit.write(db, s.user.username, client_ip(request), "host.code.cancel")
+    db.commit()
+
+
 @router.post("/join", status_code=201)
 def join(body: Join, request: Request, db: Db) -> dict[str, str]:
     """Called by join.sh. The code allows one request to join, nothing more."""
@@ -140,6 +148,14 @@ def count_waiting(db: Session) -> int:
     return db.scalar(select(func.count()).select_from(Host).where(Host.status == "waiting")) or 0
 
 
+def agent_of(h: Host) -> int:
+    return int((h.system or {}).get("agent", 1))
+
+
+def is_online(h: Host) -> bool:
+    return h.status == "active" and h.seen_at is not None and now() - h.seen_at < OFFLINE_AFTER
+
+
 def problems(h: Host, online: bool) -> list[dict[str, str]]:
     """What needs a look, worst first. The key stays the same while numbers in the text change."""
     if h.status == "blocked":
@@ -175,24 +191,29 @@ def problems(h: Host, online: bool) -> list[dict[str, str]]:
         found.append(("warning", "Failed: " + ", ".join(s["failed_services"][:5]), "services"))
     if s.get("reboot_required"):
         found.append(("info", "Needs a restart to finish updates", "reboot"))
+    if agent_of(h) < AGENT_VERSION:
+        found.append(("info", "Fleet's program there is older and can't do everything. Connect this server again with "
+                      "\"Add server\"", "program"))
     order = {"critical": 0, "warning": 1, "info": 2}
     return [{"level": level, "text": t, "key": key} for level, t, key in sorted(found, key=lambda x: order[x[0]])]
 
 
 def show(h: Host, admin: bool, details: bool = False) -> dict[str, Any]:
-    online = h.status == "active" and h.seen_at is not None and now() - h.seen_at < OFFLINE_AFTER
+    online = is_online(h)
     listed = (h.containers or {}).get("containers", [])
     data: dict[str, Any] = {
         "id": h.id, "name": h.name, "address": h.address, "status": h.status, "online": online, "seen_at": h.seen_at,
         "error": h.error, "control": h.control,
-        "customer": h.customer, "problems": problems(h, online), "system": h.system,
+        "agent": agent_of(h) if h.system else None, "customer": h.customer, "problems": problems(h, online),
+        "system": h.system,
         "docker": (h.containers or {}).get("docker"), "containers_total": len(listed) if h.containers else None,
         "containers_running": sum(c["state"] == "running" for c in listed) if h.containers else None,
     }
     if admin:
         data |= {"fingerprint": fingerprint(h.host_key), "created_at": h.created_at}
     if details:
-        data |= {"containers": listed, "containers_at": h.containers_at}
+        data |= {"containers": listed, "services": (h.containers or {}).get("services", []),
+                 "containers_at": h.containers_at}
     return data
 
 
@@ -213,6 +234,33 @@ def hosts(c: Reader, db: Db) -> list[dict[str, Any]]:
     admin = c.role == "admin"
     q = select(Host).order_by((Host.status == "waiting").desc(), Host.name)
     return [show(h, admin) for h in db.scalars(q if admin else q.where(Host.status != "waiting"))]
+
+
+@router.get("/running")
+def running(c: Reader, db: Db) -> list[dict[str, Any]]:
+    """Every container and every app outside Docker, on all servers. From the last report of each server."""
+    found: list[dict[str, Any]] = []
+    for h in db.scalars(select(Host).where(Host.status == "active").order_by(Host.name, Host.id)):
+        of = {"host_id": h.id, "host": h.name, "address": h.address, "customer": h.customer, "control": h.control,
+              "online": is_online(h), "agent": agent_of(h)}
+        known = h.containers or {}
+        found += [of | x | {"kind": "container"} for x in known.get("containers", [])]
+        found += [of | {"kind": "service", "name": x["name"], "image": x["description"], "state": "running",
+                        "health": "", "restarts": 0, "started_at": "", "exit_code": 0, "project": "", "cpu": None,
+                        "memory": None, "ports": ", ".join(str(p) for p in x["ports"])}
+                  for x in known.get("services", [])]
+    return found
+
+
+@router.post("/hosts/{host_id}/refresh", status_code=204)
+def refresh(host_id: int, c: Reader, db: Db) -> None:
+    if ROLES.index(c.role) < ROLES.index("operator"):
+        raise problem(403, "not_allowed", "This needs the role operator.")
+    h = _host(db, host_id)
+    if h.status != "active":
+        raise problem(409, "not_active", "Fleet doesn't talk to this server.")
+    look_again.add(h.id)
+    try_now.add(h.id)
 
 
 def _host(db: Session, host_id: int) -> Host:

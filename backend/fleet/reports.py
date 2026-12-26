@@ -4,6 +4,7 @@ from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
+AGENT_VERSION = 2  # of the program that join.sh puts on a server. Older ones keep working, but know less.
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+")
 
 
@@ -29,6 +30,7 @@ class Disk(Strict):
 
 
 class HostReport(Strict):
+    v: Annotated[int, Field(ge=1, le=1000)] = 1
     hostname: Text
     os: Text
     kernel: Text
@@ -66,9 +68,17 @@ class Container(Strict):
     memory: Size | None = None
 
 
+class Service(Strict):
+    """An app outside Docker that others can connect to."""
+    name: Text
+    description: Text = ""
+    ports: Annotated[list[Annotated[int, Field(ge=0, le=65535)]], Field(max_length=20)] = []
+
+
 class ContainerReport(Strict):
     docker: Annotated[str, Field(pattern="^(ok|missing|no answer)$")]
     containers: Annotated[list[Container], Field(max_length=300)]
+    services: Annotated[list[Service], Field(max_length=100)] = []
 
 
 def share(used: float, total: float) -> float | None:
@@ -78,6 +88,7 @@ def share(used: float, total: float) -> float | None:
 def summary(new: HostReport, old: HostReport | None, seconds: float) -> dict[str, Any]:
     """The report as the dashboard needs it. CPU and traffic come from the difference to the last report."""
     data = new.model_dump(exclude={"cpu_total", "cpu_idle", "net_rx", "net_tx", "disks"})
+    data["agent"] = data.pop("v")
     data["memory"] = share(new.memory_used, new.memory_total)
     # Like df: without the blocks reserved for root, so 100% really means full.
     data["disks"] = [d.model_dump() | {"percent": share(d.used, d.used + d.free)} for d in new.disks]

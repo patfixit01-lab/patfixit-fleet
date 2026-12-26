@@ -208,3 +208,27 @@ input[type="search"] { margin-bottom: 1rem; width: min(100%, 26rem); }
 @media (max-width: 1000px) and (min-width: 641px) { nav a, nav a[href="#servers"] { padding: 0 .5rem; } }
 @media (max-width: 640px) { nav a, nav a[href="#servers"] { font-size: .72rem; padding: 0 .1rem; } }
 .list + form, .list + .notice { margin-top: 1.25rem; }
+
+/* Command center */
+.console { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.1rem; margin-bottom: 1.5rem; }
+.console h2 { margin: 0 0 .75rem; }
+.console form { display: flex; gap: .6rem; max-width: none; margin-bottom: .75rem; }
+.console form input { flex: 1; min-width: 0; background: var(--field); font-family: ui-monospace, Consolas, monospace; }
+.console article { border-top: 1px solid var(--line); padding: .75rem 0; }
+.console article .row { justify-content: flex-start; margin-bottom: .4rem; }
+.console code { color: var(--dim); overflow-wrap: anywhere; }
+.console pre { margin: 0; max-height: 24rem; overflow: auto; white-space: pre; letter-spacing: 0; font-size: .8125rem; line-height: 1.45; }
+.console article .notice { margin: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: .25rem 1.1rem; margin-bottom: .5rem; }
+.chips label { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
+.chips input { width: 20px; height: 20px; accent-color: var(--accent); }
+.known { list-style: none; padding: 0; margin: 0 0 .75rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); gap: 0 1.5rem; }
+.known button { font-family: ui-monospace, Consolas, monospace; font-size: .875rem; min-height: 36px; padding-bottom: 0; }
+.known small { display: block; }
+.notice ul { margin: .4rem 0 0; padding-left: 1.2rem; }
+.filter { justify-content: flex-start; }
+.filter input[type="search"], .filter .check { margin: 0; }
+.containers li.old .numbers { opacity: .5; }
+.logs .buttons { padding: 0; }
+.head .state { margin-right: auto; }
+a[href="#command"]:not(nav a) { display: inline-block; padding: .3rem 0; margin-bottom: .5rem; }

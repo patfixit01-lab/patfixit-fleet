@@ -30,6 +30,8 @@ ACTIONS = {
     "container.start": ("container", ["docker", "start", "{}"], 120),
     "container.stop": ("container", ["docker", "stop", "{}"], 120),
     "container.restart": ("container", ["docker", "restart", "{}"], 180),
+    "service.start": ("service", ["systemctl", "start", "{}"], 180),
+    "service.stop": ("service", ["systemctl", "stop", "{}"], 180),
     "service.restart": ("service", ["systemctl", "restart", "{}"], 180),
     "app.deploy": ("app", [ENGINE, "deploy", "{}"], 3600),
     "app.update": ("app", [ENGINE, "update", "{}"], 3600),
@@ -42,6 +44,33 @@ ACTIONS = {
     "host.reboot": ("", ["systemctl", "reboot"], 60),
     "host.poweroff": ("", ["systemctl", "poweroff"], 60),
 }
+# Only for looking. name: (kind of target, command). {n} is a number of lines.
+# Of a container only named fields are shown: the whole 'docker inspect' holds environment variables with passwords.
+INSPECT = ("Name:     {{.Name}}\nImage:    {{.Config.Image}}\nCreated:  {{.Created}}\nState:    {{.State.Status}}"
+           "{{if .State.Health}}, {{.State.Health.Status}}{{end}}\nStarted:  {{.State.StartedAt}}\n"
+           "Exit code: {{.State.ExitCode}}\nRestarts: {{.RestartCount}}, policy {{.HostConfig.RestartPolicy.Name}}\n"
+           "Networks:{{range $n, $x := .NetworkSettings.Networks}} {{$n}}{{end}}\n"
+           "Ports:   {{range $p, $b := .NetworkSettings.Ports}} {{$p}}{{range $b}}->{{.HostPort}}{{end}}{{end}}\n"
+           "Mounts:{{range .Mounts}}\n  {{.Source}} -> {{.Destination}}{{if not .RW}} (read only){{end}}{{end}}")
+VIEWS = {
+    "hostname": ("", ["hostname"]),
+    "uptime": ("", ["uptime"]),
+    "df": ("", ["df", "-hT", "-x", "tmpfs", "-x", "devtmpfs", "-x", "overlay", "-x", "squashfs"]),
+    "free": ("", ["free", "-h"]),
+    "docker.ps": ("", ["docker", "ps", "-a", "--format", "table {{.Names}}\t{{.Status}}\t{{.Image}}\t{{.Ports}}"]),
+    "docker.stats": ("", ["docker", "stats", "--no-stream", "--format",
+                          "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}"]),
+    "docker.logs": ("container", ["docker", "logs", "--tail", "{n}", "{}"]),
+    "docker.inspect": ("container", ["docker", "inspect", "--type", "container", "-f", INSPECT, "{}"]),
+    "service.list": ("", ["systemctl", "list-units", "--type=service", "--no-pager", "--plain"]),
+    "service.failed": ("", ["systemctl", "--failed", "--no-pager", "--plain"]),
+    "service.status": ("service", ["systemctl", "status", "--no-pager", "--lines", "{n}", "{}"]),
+    "service.logs": ("service", ["journalctl", "--no-pager", "-o", "short-iso", "-n", "{n}", "-u", "{}"]),
+}
+# Without these the server or Fleet's way to it would be gone. They can be restarted, but not stopped.
+NEEDED = re.compile(r"(sshd?|docker|containerd|dbus|dbus-broker|networking|NetworkManager|netplan.*|systemd-.*|user@.*|"
+                    r"user-runtime-dir@.*|getty@.*|polkit|tailscaled|zerotier-one|wg-quick@.*|openvpn.*|ufw|nftables|"
+                    r"firewalld|pve.*|corosync)\.service")
 
 
 class Refused(Exception):
@@ -103,6 +132,11 @@ def container(name):
     return project
 
 
+def loaded_service(name):
+    if output(["systemctl", "show", "-p", "LoadState", "--value", name], timeout=10) != "loaded\n":
+        raise Refused("There is no such service on the server.")
+
+
 def check(action, target):
     if not isinstance(action, str) or action not in ACTIONS:
         raise Refused("This action is not on the list of this server.")
@@ -121,8 +155,10 @@ def check(action, target):
                 raise Refused("PatFixIt did not deploy this app here.")
             if target not in [a["name"] for a in catalog()]:
                 raise Refused("This app is not in the PatFixIt catalog.")
-    elif output(["systemctl", "show", "-p", "LoadState", "--value", target], timeout=10) not in ("loaded\n",):
-        raise Refused("There is no such service on the server.")
+    else:
+        if action == "service.stop" and NEEDED.fullmatch(target):
+            raise Refused("The server or Fleet needs this service. It can be restarted, but not stopped.")
+        loaded_service(target)
     return [part.replace("{}", target or "") for part in ACTIONS[action][1]]
 
 
@@ -242,6 +278,50 @@ def logs(target):
     return {"text": r.stdout[-200000:].decode("utf-8", "replace")}
 
 
+def view(name, target, lines):
+    """Runs one command that only looks, and waits for it."""
+    if not isinstance(name, str) or name not in VIEWS:
+        raise Refused("This command is not on the list of this server.")
+    if not isinstance(lines, int) or isinstance(lines, bool) or not 1 <= lines <= 2000:
+        raise Refused("Choose 1 to 2000 lines.")
+    kind, command = VIEWS[name]
+    if not kind:
+        if target:
+            raise Refused("This command takes no name.")
+    elif not isinstance(target, str) or not NAMES[kind].fullmatch(target):
+        raise Refused("This name is not valid.")
+    elif kind == "container":
+        container(target)
+    else:
+        loaded_service(target)
+    command = [target if part == "{}" else str(lines) if part == "{n}" else part for part in command]
+    r = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=25,
+                       env=dict(ENV, COLUMNS="200"))
+    return {"text": r.stdout[-200000:].decode("utf-8", "replace"), "exit": r.returncode}
+
+
+def services():
+    text = output(["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager"])
+    if text is None:
+        raise Refused("systemd does not answer here.")
+    found = []
+    for line in text.splitlines():
+        f = line.split(None, 4)
+        if len(f) >= 4 and f[1] == "loaded" and NAMES["service"].fullmatch(f[0]):
+            found.append({"name": f[0], "active": f[2], "sub": f[3], "description": f[4] if len(f) > 4 else "",
+                          "safe": not NEEDED.fullmatch(f[0])})
+    # systemd forgets a stopped service that isn't enabled. Its file is still there, and it can be started.
+    known = {u["name"] for u in found}
+    files = output(["systemctl", "list-unit-files", "--type=service", "--no-legend", "--no-pager"]) or ""
+    for line in files.splitlines():
+        f = line.split()
+        if len(f) >= 2 and f[1] in ("enabled", "disabled", "static", "generated") and f[0] not in known \
+                and "@." not in f[0] and NAMES["service"].fullmatch(f[0]):
+            found.append({"name": f[0], "active": "inactive", "sub": "dead", "description": "",
+                          "safe": not NEEDED.fullmatch(f[0])})
+    return {"services": sorted(found, key=lambda u: u["name"])[:500]}
+
+
 def apps():
     ports = deployed()
     listed = catalog()
@@ -262,11 +342,13 @@ def main():
             r = json.loads(raw)
         except ValueError:
             raise Refused("This request can't be read.") from None
-        wanted = {"start": {"op", "action", "target"}, "follow": {"op", "offset"}, "logs": {"target"}, "apps": set()}
+        wanted = {"start": {"op", "action", "target"}, "follow": {"op", "offset"}, "logs": {"target"}, "apps": set(),
+                  "view": {"name", "target", "lines"}, "services": set()}
         if not isinstance(r, dict) or not isinstance(r.get("do"), str) or set(r) - {"do"} != wanted.get(r["do"], {""}):
             raise Refused("This request is not valid.")
         do = r.pop("do")
-        answer = {"start": start, "follow": follow, "logs": logs, "apps": apps}[do](**r)
+        answer = {"start": start, "follow": follow, "logs": logs, "apps": apps, "view": view,
+                  "services": services}[do](**r)
     except Refused as e:
         answer = {"error": str(e)}
     except (OSError, subprocess.SubprocessError) as e:

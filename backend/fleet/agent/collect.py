@@ -4,11 +4,12 @@
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 
-VERSION = 1
+VERSION = 2
 PATH = "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin:/snap/bin"
 
 
@@ -78,7 +79,42 @@ FORMAT = "{{json .Name}}\t{{json .Config.Image}}\t{{json .State.Status}}\t" \
          "{{json (index .Config.Labels \"com.docker.compose.project\")}}"
 
 
+# Part of the system, or shown elsewhere. Everything else that others can connect to counts as an app.
+SYSTEM = re.compile(r"(sshd?(@.*)?|docker|containerd|systemd-.*|rpcbind|rpc-.*|cups.*|avahi-daemon|snapd|exim4|"
+                    r"postfix.*)\.service")
+
+
+def listening(text, group_of):
+    """Services outside Docker that listen on the network, with their ports. Containers have groups of their own."""
+    found = {}
+    for line in text.splitlines():
+        at = re.search(r"(\S+):(\d+)\s", line)
+        if not at or at.group(1).startswith(("127.", "[::1]", "[::ffff:127.")):
+            continue
+        for pid in {int(x) for x in re.findall(r"pid=(\d+)", line)}:
+            unit = re.search(r"^\d+:[^:]*:/system\.slice/(?:system-[^/]+\.slice/)?([^/\n]+\.service)(?:/|$)",
+                             group_of(pid) or "", re.M)
+            if unit and not SYSTEM.fullmatch(unit.group(1)):
+                ports = found.setdefault(unit.group(1), [])
+                if int(at.group(2)) not in ports:
+                    ports.append(int(at.group(2)))
+    return found
+
+
+def services():
+    found = listening(run("ss", "-Hltnp", timeout=5) or "", lambda pid: read(f"/proc/{pid}/cgroup"))
+    names = sorted(found)[:100]
+    texts = (run("systemctl", "show", "-p", "Description", "--value", *names, timeout=5) or "") if names else ""
+    texts = texts.split("\n\n")
+    return [{"name": n, "description": texts[i].strip() if len(texts) == len(names) else "",
+             "ports": sorted(found[n])[:20]} for i, n in enumerate(names)]
+
+
 def containers():
+    return dict(docker(), services=services())
+
+
+def docker():
     if not shutil.which("docker", path=PATH):
         return {"v": VERSION, "docker": "missing", "containers": []}
     ids = run("docker", "ps", "-aq")

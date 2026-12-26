@@ -2,7 +2,7 @@
 
 One command center for all your self-hosted servers, in the browser on a computer or a phone. See them live, control them, and manage their apps for one customer or many.
 
-> **Version 0.3.** Fleet can now control your servers. Connected them with 0.2? They stay look-only until you [connect them again](#already-connected-with-version-02).
+> **Version 0.4.** Every app on every server is now on one page, with a command line. Servers that you connected with an older version keep working. [Connect them again](#already-connected-with-an-older-version) to get what is new.
 
 ![A server with its control buttons, apps and containers](docs/images/server.png)
 
@@ -11,7 +11,10 @@ One command center for all your self-hosted servers, in the browser on a compute
 | Area | From the dashboard |
 |---|---|
 | **See** | CPU, memory, disk, temperature, network, services and containers of all servers, live, with a 24-hour chart and a list of what needs a look |
-| **Containers** | Start, stop, restart, read logs |
+| **Every app on one page** | All containers of all servers, and apps outside Docker that listen on the network. Found by themselves, with buttons to open, start, stop, restart and read logs |
+| **Command line** | `docker ps`, `docker restart NAME`, `systemctl status NAME`, `journalctl -u NAME`, `df -h` and more, on one or many servers. A [fixed list](docs/SECURITY-AND-OPERATIONS.md#the-command-line), not a shell |
+| **Services** | List, status, logs, start, stop, restart |
+| **Containers** | Start, stop, restart, logs, details |
 | **Apps** | Install any of the 36 apps in the [PatFixIt](https://github.com/patfixit01-lab/patfixit-homelab) catalog, update with automatic rollback, remove (data stays), open |
 | **Servers** | Back up, check for updates, run a check-up, clean up images, restart failed services, restart, switch off |
 | **Command center** | One action on many servers. Updates go one server at a time and stop when one fails |
@@ -20,7 +23,7 @@ One command center for all your self-hosted servers, in the browser on a compute
 | **API** | Tokens for your own scripts, read-only or with everyday actions. See [the API](docs/API.md) |
 | **People** | Password with one-time code, sign-up with approval, three roles, activity list and audit log |
 
-**Not built yet:** a terminal, Proxmox, Windows servers, limiting a user to one customer, MCP, and SAFE TO UNPLUG. See [the plan](#the-plan).
+**Not built yet:** a full terminal, Proxmox, Windows servers, limiting a user to one customer, MCP, and SAFE TO UNPLUG. See [the plan](#the-plan).
 
 ![The command center: one action, many servers](docs/images/command-center.png)
 
@@ -92,16 +95,16 @@ Do this for each server, also for the one that Fleet runs on. It needs Linux, SS
 2. Copy the command and run it on the server. It shows what it will add, and asks for the join code.
 3. Back in Fleet: compare the fingerprint and click **Approve**.
 
-The first numbers appear after a few seconds, containers within a minute. Apps that you deploy there later show up on their own.
+The first numbers appear after a few seconds, and all its apps within a minute, in Docker or not. Apps that you add there later show up on their own.
 
 **What Fleet gets there:** a user `patfixit-fleet` whose SSH key can only start one small program, from Fleet's address. It can't open a shell.
 
 - **Look only:** the program prints the state and can't change anything.
 - **Look and control:** it can also run a [fixed list of actions](docs/SECURITY-AND-OPERATIONS.md#the-actions) as root. No other command is possible. Fleet brings its own copy of `patfixit.sh`, a version it was tested with, and works on the PatFixIt data you already have.
 
-### Already connected with version 0.2?
+### Already connected with an older version?
 
-Update Fleet, then connect each server again with **Look and control**. Its customer and history stay; a name you changed goes back to the host name.
+Update Fleet, then connect each server again with **Look and control**. That brings Fleet's new program to it. Its customer and history stay; a name you changed goes back to the host name.
 
 **To disconnect:** remove the server in Fleet, then run `sudo /usr/local/lib/patfixit-fleet/remove` on it.
 
@@ -123,7 +126,7 @@ Your phone has to be on the same network or VPN, and trust the certificate.
 | Role | Can |
 |---|---|
 | viewer | Look |
-| operator | Also start, stop and restart containers, read logs, back up, check and update apps |
+| operator | Also use the command line, start, stop and restart containers and services, read logs, back up, check and update apps |
 | admin | Everything: also install and remove apps, clean up, restart or switch off servers, connect servers, accounts, alerts, tokens, audit log |
 
 Stopping, installing, updating, removing, restarting a server and switching it off ask for a **new one-time code** when the last one is older than 5 minutes.
@@ -133,7 +136,7 @@ To stop new requests, untick "People on this network can request an account" und
 ## Step 8: Control your servers
 
 1. **One server:** open it under **Servers**. The buttons are at the top, apps and containers below. Each action says what it does and asks first.
-2. **Many servers:** open **Command center**, choose the action and the servers.
+2. **All servers:** open **Command center**. It has the command line, one action for many servers, and every app with its buttons.
 3. **Follow it:** output appears live. You can leave the page; the action goes on and stays under **Activity** for 30 days.
 4. **Customers:** open a server, scroll to **Name and customer**.
 5. **Alerts:** open **Settings**, fill in Telegram or ntfy, and press **Send a test**.
@@ -168,7 +171,9 @@ Run them in `~/patfixit-fleet`:
 | "The server refuses Fleet's key" | Is `AllowUsers` or `AllowGroups` set in its SSH settings? Add `patfixit-fleet` |
 | A new server stays "No answer over SSH" | Its firewall has to allow SSH from Fleet's address |
 | "The SSH host key changed" | Installed again? Then connect it again. If not, find out who answers at that address |
-| "Fleet can only look at this server" | [Connect it again](#already-connected-with-version-02) with control |
+| "Fleet can only look at this server" | [Connect it again](#already-connected-with-an-older-version) with control |
+| "Fleet's program there is older" | [Connect it again](#already-connected-with-an-older-version) |
+| A server is missing in the command center | The box at the top of that page says why |
 | "Another action is still running" | One at a time for each server. Wait, or look under Activity |
 | The one-time code is always wrong | Check the clock: `timedatectl` on the server must say it is synchronized |
 | Installation failed | The last lines are on the screen, everything is in `/var/log/patfixit-fleet.log` |
@@ -188,7 +193,7 @@ More in [the installation guide](docs/UBUNTU-INSTALLATION.md#troubleshooting).
 - It listens on one private address only. The installer refuses a public one. **Don't forward port 7777 on your router.**
 - The first admin needs a code from the server, so a stranger can't take over a new installation.
 - Everyone needs a one-time code. Guessing is stopped after 5 attempts.
-- Fleet can start only the actions on its list, and each server checks that list again. There is no free command and no shell.
+- Fleet can start only the actions on its list, and each server checks that list again. The command line is compared with a list too. There is no free command and no shell.
 - **With control switched on, whoever takes over Fleet can use that list on your servers,** including installing apps and switching servers off. Keep Fleet on your own network, and connect servers that only need watching as "Look only".
 - It checks the SSH host key of each server every time, and stops when it changed.
 - It never reads the environment variables of containers, because they hold passwords.
@@ -201,7 +206,7 @@ Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 |---|---|---|
 | F1, F2a | Installer, login, accounts, live view | Done |
 | F2b, F2c | Alerts by Telegram and ntfy, API tokens | **This version.** MCP comes later |
-| F3 | Control, app catalog, backups, command center, customers | **This version** |
+| F3 | Control, app catalog, backups, command center, customers, services, command line | **This version** |
 | Next | Users limited to one customer, a schedule for backups and checks, backup age | Planned |
 | F4 | SAFE TO UNPLUG and maintenance mode. Needs a test on real hardware | Planned |
 | F5, F6 | Proxmox, and a decision about a terminal | Planned |

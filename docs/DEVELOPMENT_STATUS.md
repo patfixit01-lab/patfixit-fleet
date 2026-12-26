@@ -1,6 +1,6 @@
 # Development status
 
-Last change: 26 December 2026, version 0.3.1.
+Last change: 26 December 2026, version 0.4.
 
 ## What works
 
@@ -8,8 +8,8 @@ Last change: 26 December 2026, version 0.3.1.
 |---|---|
 | A. Overview | Servers online, containers, problems, health of each server. Running jobs are under Activity |
 | B. Infrastructure | Linux servers with system details, grouped by customer |
-| C. Docker | State, use, logs, start, stop, restart. Apps of the PatFixIt catalog: install, update, remove |
-| D. Terminal | **No.** Waits for a [decision](IMPLEMENTATION_ROADMAP.md#decisions-that-are-needed) |
+| C. Docker | All containers of all servers on one page. State, use, logs, details, start, stop, restart. Apps of the PatFixIt catalog: install, update, remove |
+| D. Terminal | **Partly:** a command line with a fixed list. A full shell waits for a [decision](IMPLEMENTATION_ROADMAP.md#decisions-that-are-needed) |
 | E. Network | Traffic of each server only |
 | F. Storage | Disk use with alerts, "Back up now" for apps. No NAS, disk health or restore |
 | G. Automation | One action on many servers, history, results. No schedules or own scripts |
@@ -21,10 +21,10 @@ Last change: 26 December 2026, version 0.3.1.
 
 | Test | Covers |
 |---|---|
-| Backend tests on a real PostgreSQL, 148 of them | Login, roles, joining, hostile and strange input, a dead server, a changed host key, lost connections, tokens, alerts, upgrade and downgrade of the database |
+| Backend tests on a real PostgreSQL, 252 of them | Login, roles, joining, hostile and strange input, a dead server, a changed host key, lost connections, tokens, alerts, upgrade and downgrade of the database |
 | Linting, types, shell check, known flaws in packages | Each push |
 | Installation on fresh Ubuntu 22.04, 24.04 and 26.04 machines | Install, update, backup, restore, uninstall |
-| Chrome on those machines, desktop and phone size | Join a server, install an app with the real `patfixit.sh`, logs, restart, stop, start, check-up, remove, command center |
+| Chrome on those machines, desktop and phone size | Join a server, install an app with the real `patfixit.sh`, logs, restart, stop, start, check-up, remove, command center, command line, an app outside Docker, services, SSH lost and back |
 
 ## Not tested
 

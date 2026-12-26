@@ -150,7 +150,7 @@ const ACTIONS: Record<string, string> = {
   "login": "Login", "logout": "Logout", "setup": "First admin created", "setup.code": "Setup code made on the server",
   "totp.setup": "Authenticator set up", "account.request": "Asked for an account", "account.refuse": "Account refused",
   "user.change": "Account changed", "user.reset": "Account reset on the server", "session.end": "Session ended",
-  "password.change": "Password changed", "settings.change": "Setting changed", "host.code": "Join code made",
+  "password.change": "Password changed", "settings.change": "Setting changed", "host.code": "Join code made", "host.code.cancel": "Join codes cancelled", "command.run": "Command",
   "host.join": "Server asked to join", "host.approve": "Server approved", "host.remove": "Server removed", "host.change": "Server renamed or moved", "alerts.change": "Alerts changed",
   "host.blocked": "Server blocked", "action.start": "Action started", "action.end": "Action ended", "logs.read": "Logs read",
   "code.fresh": "New code for an action", "token.create": "API token made", "token.delete": "API token deleted",
