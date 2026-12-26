@@ -76,7 +76,7 @@ TXT
 
     local answer pub; work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
     if [[ $CONTROL == true ]]; then  # before the code is used, so that a failed download doesn't cost it
-        curl -fsSL --proto '=https' --max-time 60 "$ENGINE_URL" -o "$work/patfixit.sh" || die "Can't download patfixit.sh from GitHub"
+        curl -fsSL --proto '=https' --max-time 60 --retry 4 --retry-delay 3 "$ENGINE_URL" -o "$work/patfixit.sh" || die "Can't download patfixit.sh from GitHub"
         echo "$ENGINE_SHA  $work/patfixit.sh" | sha256sum -c --quiet >/dev/null 2>&1 || die "patfixit.sh is not the version that Fleet was tested with. Nothing was changed."
     fi
     # Through a file, so the code never shows in the process list.
