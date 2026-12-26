@@ -1,6 +1,7 @@
 """Tests run against a real PostgreSQL: set FLEET_TEST_DATABASE_URL to an empty database."""
 import base64
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,12 @@ if not URL:
 key = Path(os.environ.get("TMPDIR", "/tmp")) / "fleet-test.key"
 key.write_text(base64.b64encode(os.urandom(32)).decode())
 os.environ |= {"FLEET_DATABASE_URL": URL, "FLEET_MASTER_KEY_FILE": str(key), "FLEET_ALLOWED_HOSTS": "192.0.2.10",
-               "FLEET_WEB_DIR": "/nonexistent"}
+               "FLEET_WEB_DIR": "/nonexistent", "FLEET_POLL": "off",
+               "FLEET_TLS_CERT_FILE": str(key.with_suffix(".crt"))}
+
+subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj",
+                "/CN=test", "-keyout", "/dev/null", "-out", str(key.with_suffix(".crt"))],
+               check=True, capture_output=True)
 
 import pyotp  # noqa: E402
 from alembic import command  # noqa: E402
@@ -41,7 +47,8 @@ def tables():
 def clean():
     with get_engine().begin() as c:
         c.execute(text("ALTER TABLE audit_log DISABLE TRIGGER USER"))
-        c.execute(text("TRUNCATE users, recovery_codes, sessions, attempts, settings, audit_log RESTART IDENTITY"))
+        c.execute(text("TRUNCATE users, recovery_codes, sessions, attempts, settings, audit_log, hosts, "
+                       "host_metrics, join_codes RESTART IDENTITY"))
         c.execute(text("ALTER TABLE audit_log ENABLE TRIGGER USER"))
 
 

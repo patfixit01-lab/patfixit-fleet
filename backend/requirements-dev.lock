@@ -125,6 +125,10 @@ ast-serialize==0.13.1 \
     --hash=sha256:f8b17e2921e56621bcb46792bd3e0b82ca3b85de78d5936e7b8174ba1758b0aa \
     --hash=sha256:fb8021f4dc3296de18737e3b8b34994411da725374d74a0b9eb32a738f2a23d0
     # via mypy
+asyncssh==2.25.0 \
+    --hash=sha256:2626c70f7af6f1fece861d5cd00126cf438746f3df5260faf60c4a2dbc2b3cb4 \
+    --hash=sha256:361d3021960ad426a9fca3d2f07d3afbced6f4aa7d29f3c8148ac829a4fdb789
+    # via patfixit-fleet (pyproject.toml)
 certifi==2026.11.20 \
     --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
     --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e
@@ -306,7 +310,9 @@ cryptography==51.0.1 \
     --hash=sha256:f6fd4281d300fcdae8e26c8de037ad750eebba51a167199542d3b231992945eb \
     --hash=sha256:f9c18c710877eb0207015c39cc5bb13d923072e3410fa21c0f8dbccd78ca4ef7 \
     --hash=sha256:fe98363c62de07fa9ac1644432df4981eeefede15d14284b75dd365493b0a4dd
-    # via patfixit-fleet (pyproject.toml)
+    # via
+    #   patfixit-fleet (pyproject.toml)
+    #   asyncssh
 fastapi==0.168.5 \
     --hash=sha256:2abdef5085a70245d5e87ba742ef791abf14417879a9cd4471192712b967df64 \
     --hash=sha256:7d3b4f4377ac398b9e5ccb4bce7aa51f59151b871c6589cb09d5f6ec13e49706
@@ -1037,6 +1043,7 @@ typing-extensions==4.16.0 \
     # via
     #   alembic
     #   anyio
+    #   asyncssh
     #   fastapi
     #   mypy
     #   opentelemetry-api

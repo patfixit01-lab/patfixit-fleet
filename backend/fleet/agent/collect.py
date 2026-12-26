@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+# PatFixIt Fleet, on a managed server: prints its state as JSON. Reads only, changes nothing.
+# Takes one fixed word: host or containers. Works with Python 3.9 and later, without extra packages.
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+VERSION = 1
+PATH = "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin:/snap/bin"
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def run(*command, timeout=12):
+    """Output of a command, or None when it is missing, fails or hangs."""
+    try:
+        r = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=timeout, env={"PATH": PATH, "LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+
+
+def host():
+    os_release = dict(line.split("=", 1) for line in read("/etc/os-release").splitlines() if "=" in line)
+    memory = {k: int(v.split()[0]) * 1024 for k, v in
+              (line.split(":", 1) for line in read("/proc/meminfo").splitlines() if ":" in line) if v.split()}
+    cpu = [int(x) for x in read("/proc/stat").split("\n", 1)[0].split()[1:9]]
+    rx = tx = 0
+    for line in read("/proc/net/dev").splitlines()[2:]:
+        name, _, values = line.partition(":")
+        # Real network cards only: Docker's bridges would count the same traffic again.
+        if os.path.exists(os.path.join("/sys/class/net", name.strip(), "device")):
+            v = values.split()
+            rx, tx = rx + int(v[0]), tx + int(v[8])
+    disks = []
+    for line in (run("df", "-PB1", "-x", "tmpfs", "-x", "devtmpfs", "-x", "overlay", "-x", "squashfs", "-x", "efivarfs",
+                     timeout=5) or "").splitlines()[1:]:
+        f = line.split(None, 5)
+        if len(f) == 6 and f[0].startswith("/dev/") and f[0] not in [d["device"] for d in disks]:
+            disks.append({"device": f[0], "mount": f[5], "total": int(f[1]), "used": int(f[2]), "free": int(f[3])})
+    if not disks:  # some systems, such as containers, have no /dev disk
+        d = shutil.disk_usage("/")
+        disks.append({"device": "/", "mount": "/", "total": d.total, "used": d.used, "free": d.free})
+    temperature = read("/sys/class/thermal/thermal_zone0/temp").strip()
+    failed = run("systemctl", "--failed", "--no-legend", "--plain", timeout=5)
+    throttled = "".join(read(p) for p in glob.glob("/sys/devices/platform/soc*/*firmware/get_throttled")[:1]).strip()
+    return {
+        "v": VERSION, "hostname": os.uname().nodename, "os": os_release.get("PRETTY_NAME", "").strip('"'),
+        "kernel": os.uname().release, "arch": os.uname().machine,
+        "model": read("/proc/device-tree/model").strip("\0\n "),
+        "uptime": int(float(read("/proc/uptime").split()[0])), "cores": os.cpu_count(),
+        "cpu_total": sum(cpu), "cpu_idle": cpu[3] + cpu[4], "load": float(read("/proc/loadavg").split()[0]),
+        "memory_total": memory.get("MemTotal", 0),
+        "memory_used": memory.get("MemTotal", 0) - memory.get("MemAvailable", 0),
+        "swap_total": memory.get("SwapTotal", 0), "swap_used": memory.get("SwapTotal", 0) - memory.get("SwapFree", 0),
+        "disks": disks[:20], "temperature": int(temperature) / 1000 if temperature.lstrip("-").isdigit() else None,
+        "net_rx": rx, "net_tx": tx,
+        "failed_services": None if failed is None else [s.split()[0] for s in failed.splitlines() if s.split()][:20],
+        "reboot_required": os.path.exists("/run/reboot-required"),
+        "low_voltage": bool(int(throttled, 16) & 1) if throttled else None,
+    }
+
+
+# Named fields only. Never the whole 'docker inspect': it holds environment variables with passwords.
+FORMAT = "{{json .Name}}\t{{json .Config.Image}}\t{{json .State.Status}}\t" \
+         "{{if .State.Health}}{{json .State.Health.Status}}{{else}}\"\"{{end}}\t{{json .RestartCount}}\t" \
+         "{{json .State.StartedAt}}\t{{json .State.ExitCode}}\t" \
+         "{{json (index .Config.Labels \"com.docker.compose.project\")}}"
+
+
+def containers():
+    if not shutil.which("docker", path=PATH):
+        return {"v": VERSION, "docker": "missing", "containers": []}
+    ids = run("docker", "ps", "-aq")
+    if ids is None:
+        return {"v": VERSION, "docker": "no answer", "containers": []}
+    found = {}
+    if ids.split():
+        for line in (run("docker", "inspect", "-f", FORMAT, *ids.split()[:300]) or "").splitlines():
+            name, image, state, health, restarts, started, code, project = (json.loads(x) for x in line.split("\t"))
+            found[name.lstrip("/")] = {"name": name.lstrip("/"), "image": image, "state": state, "health": health,
+                                       "restarts": restarts, "started_at": started, "exit_code": code,
+                                       "project": project or "", "ports": "", "cpu": None, "memory": None}
+        for line in (run("docker", "ps", "-a", "--format", "{{.Names}}\t{{.Ports}}") or "").splitlines():
+            name, _, ports = line.partition("\t")
+            if name in found:
+                found[name]["ports"] = ports
+        for line in (run("docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}")
+                     or "").splitlines():
+            name, cpu, memory = line.split("\t")
+            if name in found:
+                found[name]["cpu"], found[name]["memory"] = number(cpu.rstrip("%")), size(memory.split("/")[0])
+    return {"v": VERSION, "docker": "ok", "containers": list(found.values())}
+
+
+def number(text):
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def size(text):
+    text = text.strip()
+    for unit, factor in (("TiB", 2**40), ("GiB", 2**30), ("MiB", 2**20), ("KiB", 2**10), ("B", 1)):
+        if text.endswith(unit):
+            value = number(text[:-len(unit)])
+            return None if value is None else int(value * factor)
+    return None
+
+
+if __name__ == "__main__":
+    print(json.dumps(containers() if sys.argv[1:] == ["containers"] else host()))

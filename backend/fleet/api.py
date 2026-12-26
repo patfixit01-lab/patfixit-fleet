@@ -12,17 +12,18 @@ from sqlalchemy.orm import Session
 from . import __version__, audit
 from .auth import (
     COOKIE,
+    Admin,
+    CurrentSession,
     Db,
     check_limit,
     clear_attempts,
     client_ip,
     count_attempt,
     end_sessions,
-    full_session,
+    load_session,
     now,
     password_session,
     problem,
-    require,
     start_session,
 )
 from .models import AuditEntry, LoginSession, RecoveryCode, Setting, User
@@ -37,13 +38,12 @@ from .security import (
     normalize_code,
     totp_step,
 )
+from .servers import overview_numbers
 
 router = APIRouter(prefix="/api/v1")
 Role = Literal["viewer", "operator", "admin"]
 Password = Annotated[str, Field(min_length=12, max_length=128)]
 Pending = Annotated[LoginSession, Depends(password_session)]
-Session_ = Annotated[LoginSession, Depends(full_session)]
-Admin = Annotated[LoginSession, Depends(require("admin"))]
 MAX_PENDING = 20
 
 
@@ -260,14 +260,12 @@ def _finish_login(db: Session, request: Request, response: Response, old: LoginS
 # ----------------------------------------------------------------- Own account
 @router.get("/me")
 def get_me(request: Request, db: Db) -> dict[str, Any]:
-    from .auth import _load
-    return me(_load(request, db))
+    return me(load_session(request, db))
 
 
 @router.post("/auth/logout", status_code=204)
 def logout(request: Request, response: Response, db: Db) -> None:
-    from .auth import _load
-    s = _load(request, db)
+    s = load_session(request, db)
     db.delete(s)
     if s.stage == "full":
         audit.write(db, s.user.username, client_ip(request), "logout")
@@ -276,7 +274,7 @@ def logout(request: Request, response: Response, db: Db) -> None:
 
 
 @router.get("/auth/sessions")
-def sessions(s: Session_, db: Db) -> list[dict[str, Any]]:
+def sessions(s: CurrentSession, db: Db) -> list[dict[str, Any]]:
     rows = db.scalars(select(LoginSession).where(
         LoginSession.user_id == s.user_id, LoginSession.stage == "full", LoginSession.expires_at > now()
     ).order_by(LoginSession.last_seen_at.desc()))
@@ -285,7 +283,7 @@ def sessions(s: Session_, db: Db) -> list[dict[str, Any]]:
 
 
 @router.delete("/auth/sessions/{session_id}", status_code=204)
-def end_session(session_id: int, s: Session_, request: Request, db: Db) -> None:
+def end_session(session_id: int, s: CurrentSession, request: Request, db: Db) -> None:
     row = db.get(LoginSession, session_id)
     if row is None or row.user_id != s.user_id:
         raise problem(404, "not_found", "This session doesn't exist.")
@@ -295,7 +293,7 @@ def end_session(session_id: int, s: Session_, request: Request, db: Db) -> None:
 
 
 @router.post("/auth/password", status_code=204)
-def change_password(body: NewPassword, s: Session_, request: Request, db: Db) -> None:
+def change_password(body: NewPassword, s: CurrentSession, request: Request, db: Db) -> None:
     ip = client_ip(request)
     check_limit(db, "password", ip, s.user.username)
     if not check_password(s.user.password_hash, body.current):
@@ -311,13 +309,15 @@ def change_password(body: NewPassword, s: Session_, request: Request, db: Db) ->
 
 # ------------------------------------------------------------------- Dashboard
 @router.get("/overview")
-def overview(s: Session_, db: Db) -> dict[str, Any]:
-    """Only what Fleet really knows. Servers can't be connected yet, so their numbers are null, not zero."""
+def overview(s: CurrentSession, db: Db) -> dict[str, Any]:
+    """Only what Fleet really knows. A number is null when nothing can tell it, never zero."""
     waiting = None
+    numbers = overview_numbers(db)
     if s.user.role == "admin":
         waiting = db.scalar(select(func.count()).select_from(User).where(User.status == "pending"))
-    return {"version": __version__, "servers": {"connected": False, "total": None, "online": None},
-            "containers": None, "alerts": None, "backups": None, "accounts_waiting": waiting, "database": "ok"}
+    else:
+        numbers["waiting"] = None
+    return {"version": __version__, "servers": numbers, "accounts_waiting": waiting}
 
 
 # --------------------------------------------------------------- Administration

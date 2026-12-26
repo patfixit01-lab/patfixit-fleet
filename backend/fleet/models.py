@@ -74,3 +74,38 @@ class AuditEntry(Base):
     result: Mapped[str] = mapped_column(String(16))  # ok, refused
     prev_hash: Mapped[str] = mapped_column(String(64))
     hash: Mapped[str] = mapped_column(String(64))
+
+
+class JoinCode(Base):
+    __tablename__ = "join_codes"
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_by: Mapped[str] = mapped_column(String(32))
+    expires_at: Mapped[datetime] = mapped_column(Time)
+
+
+class Host(Base):
+    __tablename__ = "hosts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
+    address: Mapped[str] = mapped_column(String(45), unique=True)
+    port: Mapped[int]
+    host_key: Mapped[str] = mapped_column(Text)  # pinned: another key blocks the server
+    private_key: Mapped[bytes] = mapped_column(LargeBinary)  # Fleet's own key for this server, encrypted
+    status: Mapped[str] = mapped_column(String(16), default="waiting")  # waiting, active, blocked
+    created_at: Mapped[datetime] = mapped_column(Time)
+    seen_at: Mapped[datetime | None] = mapped_column(Time)
+    error: Mapped[str] = mapped_column(String(300), default="")
+    system: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
+    containers: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
+    containers_at: Mapped[datetime | None] = mapped_column(Time)
+
+
+class Metric(Base):
+    """One row each minute, kept for 24 hours."""
+    __tablename__ = "host_metrics"
+    host_id: Mapped[int] = mapped_column(ForeignKey("hosts.id", ondelete="CASCADE"), primary_key=True)
+    at: Mapped[datetime] = mapped_column(Time, primary_key=True)
+    cpu: Mapped[float | None]
+    memory: Mapped[float | None]
+    disk: Mapped[float | None]
+    temperature: Mapped[float | None]

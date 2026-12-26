@@ -80,9 +80,9 @@ def test_sessions_of_others_are_out_of_reach(admin, add_user):
 
 
 def test_overview_invents_nothing(admin):
-    o = admin.call("GET", "/overview").json()
-    assert o["servers"] == {"connected": False, "total": None, "online": None}
-    assert o["containers"] is None and o["alerts"] is None
+    o = admin.call("GET", "/overview").json()["servers"]
+    assert (o["total"], o["online"]) == (0, 0)
+    assert o["containers_total"] is None and o["problems"] is None
 
 
 def test_audit_log_has_logins_and_no_secrets(admin, browser):

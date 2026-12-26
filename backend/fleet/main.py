@@ -1,6 +1,8 @@
 """The web server: security headers, health checks, the API and the web app."""
+import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
@@ -9,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from . import __version__
+from . import __version__, poller, servers
 from .api import router
 from .config import get_settings
 from .db import get_engine
@@ -27,7 +29,17 @@ HEADERS = {
 }
 MAX_BODY = 64 * 1024
 
-app = FastAPI(title="PatFixIt Fleet", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    task = asyncio.create_task(poller.supervise()) if get_settings().poll else None
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title="PatFixIt Fleet", version=__version__, lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)
 
 
 def error(status: int, code: str, message: str) -> JSONResponse:
@@ -101,6 +113,8 @@ def readyz() -> JSONResponse:
 
 
 app.include_router(router)
+app.include_router(servers.router)
+app.include_router(servers.public)
 
 
 @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)

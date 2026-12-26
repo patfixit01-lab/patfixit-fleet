@@ -46,7 +46,7 @@ def start_session(db: Session, request: Request, response: Response, user: User,
     return session
 
 
-def _load(request: Request, db: Session) -> LoginSession:
+def load_session(request: Request, db: Session) -> LoginSession:
     token = request.cookies.get(COOKIE)
     s = db.scalar(select(LoginSession).where(LoginSession.token_hash == digest(token))) if token else None
     at = now()
@@ -57,7 +57,8 @@ def _load(request: Request, db: Session) -> LoginSession:
         raise problem(401, "login_required", "Log in first.")
     if request.method not in ("GET", "HEAD") and request.headers.get("x-csrf-token") != s.csrf:
         raise problem(403, "csrf", "This page is out of date. Reload it and try again.")
-    if at - s.last_seen_at > timedelta(minutes=1):
+    # The page refreshes by itself. That must not keep a forgotten session open.
+    if at - s.last_seen_at > timedelta(minutes=1) and request.headers.get("x-background") != "1":
         s.last_seen_at = at
         db.commit()
     return s
@@ -65,14 +66,14 @@ def _load(request: Request, db: Session) -> LoginSession:
 
 def password_session(request: Request, db: Db) -> LoginSession:
     """The password was right, the one-time code is still missing."""
-    s = _load(request, db)
+    s = load_session(request, db)
     if s.stage != "password":
         raise problem(409, "already_logged_in", "You are logged in already.")
     return s
 
 
 def full_session(request: Request, db: Db) -> LoginSession:
-    s = _load(request, db)
+    s = load_session(request, db)
     if s.stage != "full":
         raise problem(401, "code_required", "The one-time code is still missing.")
     return s
@@ -84,6 +85,10 @@ def require(role: str) -> Callable[..., LoginSession]:
             raise problem(403, "not_allowed", f"This needs the role {role}.")
         return s
     return check
+
+
+CurrentSession = Annotated[LoginSession, Depends(full_session)]
+Admin = Annotated[LoginSession, Depends(require("admin"))]
 
 
 def end_sessions(db: Session, user_id: int, keep: int | None = None) -> None:
