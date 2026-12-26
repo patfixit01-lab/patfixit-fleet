@@ -1,6 +1,6 @@
 # PatFixIt Fleet: architecture
 
-Status: **F1 is built (version 0.1): app, database, login, installer. The rest is planned.** [DECISIONS.md](DECISIONS.md) wins where this document differs: the standard address is port 7777 without a proxy (7), and Fleet collects live metrics itself (10).
+Status: **F1 and F2a are built (version 0.2): app, database, login, installer, and the read-only view of servers. The rest is planned.** [DECISIONS.md](DECISIONS.md) wins where this document differs: the standard address is port 7777 without a proxy (7), and Fleet collects live metrics itself (10).
 
 | Document | Content |
 |---|---|

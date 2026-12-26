@@ -36,8 +36,18 @@ for f in db_password master_key; do if [[ $inspect == *"$(sudo cat $DIR/secrets/
 sudo -u nobody ls $DIR/secrets 2>/dev/null && fail "other users can read the secrets"
 
 step "Use it in a browser"
-python3 -m venv /tmp/e2e && /tmp/e2e/bin/pip install -q playwright pyotp
-mkdir -p /tmp/shots; /tmp/e2e/bin/python web/e2e.py "$url" "$setup" /tmp/shots
+python3 -m venv /tmp/e2e && /tmp/e2e/bin/pip install -q playwright pyotp pexpect
+sudo systemctl start ssh
+mkdir -p /tmp/shots; /tmp/e2e/bin/python web/e2e.py "$url" "$setup" /tmp/shots --join --docker
+
+step "What Fleet can do on a server"
+gate() { sudo -u patfixit-fleet env SSH_ORIGINAL_COMMAND="$1" /usr/local/lib/patfixit-fleet/gate; }
+[[ $(gate 'id; cat /etc/shadow') == '{"v"'*'"hostname"'* ]] || fail "the gate runs something else"
+[[ $(gate containers) == *patfixit-fleet-app-1* ]] || fail "no containers"
+[[ $(gate containers) != *POSTGRES* ]] || fail "environment variables are shown"
+refuses sudo -u patfixit-fleet sudo -n /usr/local/lib/patfixit-fleet/collect host
+refuses sudo -u patfixit-fleet sudo -n /bin/sh -c id
+refuses sudo -u patfixit-fleet tee -a /var/lib/patfixit-fleet/.ssh/authorized_keys < /dev/null
 
 step "Back up, change, restore"
 sudo ./install.sh backup
@@ -63,6 +73,11 @@ sudo ./install.sh status
 [[ $(sudo ./install.sh reset-user boss --yes) == *"New password"* ]] || fail "no new password"
 refuses sudo ./install.sh reset-user nobody-here --yes
 refuses sudo ./install.sh setup-code
+
+step "Disconnect the server"
+sudo /usr/local/lib/patfixit-fleet/remove
+if id patfixit-fleet 2> /dev/null; then fail "the account is still there"; fi
+[[ ! -e /usr/local/lib/patfixit-fleet && ! -e /etc/sudoers.d/patfixit-fleet && ! -e /var/lib/patfixit-fleet ]] || fail "something was left"
 
 step "Remove, keep data, come back"
 sudo ./install.sh uninstall --yes

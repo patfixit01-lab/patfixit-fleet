@@ -2,17 +2,18 @@
 
 One dashboard for your self-hosted servers, in the browser on a computer or a phone.
 
-> **Version 0.1, the foundation.** You can install it, log in and manage accounts. **It can't connect to servers yet,** so the dashboard shows "Not connected" instead of server numbers. That comes next, see [the plan](#the-plan).
+> **Version 0.2.** It shows your servers and containers live. It can look, but not change anything on them yet, and it doesn't send alerts yet. See [the plan](#the-plan).
 
-![The overview page](docs/images/overview.png)
+![The overview page with three example servers](docs/images/overview.png)
 
 | Works now | Comes later |
 |---|---|
-| Installer for Ubuntu 24.04, with update, backup, restore and uninstall | Live CPU, memory, disk and containers of all servers |
-| HTTPS on `https://<server-ip>:7777` | Alerts by Telegram and ntfy |
-| Login with password and one-time code | Deploying and updating apps, with your approval |
-| Sign-up page with approval by an admin, three roles | Power-off with SAFE TO UNPLUG |
-| Audit log, device list, dark and light colors, phone layout | API tokens, MCP, terminal, voice input |
+| Live CPU, memory, disk, temperature and network of all servers, with a 24-hour chart | Alerts by Telegram and ntfy |
+| Containers with state, health, CPU, memory and ports | API tokens and MCP |
+| "Needs a look": what is offline, full, hot, unhealthy or failed | Backup age and app updates |
+| Login with password and one-time code, sign-up with approval, three roles, audit log | Deploying and updating apps, with your approval |
+| Installer for Ubuntu 24.04, with update, backup, restore and uninstall | Power-off with SAFE TO UNPLUG |
+| HTTPS on `https://<server-ip>:7777`, phone layout, dark and light colors | Terminal, voice input |
 
 ## Step 1: Prepare a server
 
@@ -74,7 +75,23 @@ Close the browser completely and open it again.
 
 The setup code works for 24 hours. For a new one: `sudo ./install.sh setup-code`
 
-## Step 5: Put it on your phone
+## Step 5: Connect your servers
+
+Do this for each server, also for the one that Fleet runs on. It needs Linux, SSH and Python 3.9 or later.
+
+1. In Fleet: **Servers**, **Add server**, **Make a join code**.
+2. Copy the command and run it on the server. It shows what it will add, and asks for the join code.
+3. Back in Fleet: compare the fingerprint and click **Approve**.
+
+The first numbers appear after a few seconds, containers within a minute. Apps that you deploy there later show up on their own.
+
+![One server with its chart and containers](docs/images/server.png)
+
+**What Fleet gets there:** a user `patfixit-fleet` whose SSH key can only start one small program, from Fleet's address. That program prints the state. It can't open a shell and can't change anything.
+
+**To disconnect:** remove the server in Fleet, then run `sudo /usr/local/lib/patfixit-fleet/remove` on it.
+
+## Step 6: Put it on your phone
 
 Your phone has to be on the same network or VPN, and trust the certificate.
 
@@ -83,7 +100,7 @@ Your phone has to be on the same network or VPN, and trust the certificate.
 
 <img src="docs/images/phone.png" alt="The overview page on a phone" width="260">
 
-## Step 6: Let other people in
+## Step 7: Let other people in
 
 1. They open the address and choose **Request an account**.
 2. You see "1 account is waiting" on the overview. Open **Users**, choose a role and click **Approve**.
@@ -122,6 +139,9 @@ Run them in `~/patfixit-fleet`:
 | Certificate warning | Step 3 is missing on this device, or the server got a new address |
 | "This address is not set up for Fleet" | Use exactly the address from step 2 |
 | "Too many attempts" | Wait 15 minutes |
+| "The server refuses Fleet's key" | Is `AllowUsers` or `AllowGroups` set in its SSH settings? Add `patfixit-fleet` |
+| A new server stays "No answer over SSH" | Its firewall has to allow SSH from Fleet's address |
+| "The SSH host key changed" | Installed again? Then connect it again. If not, find out who answers at that address |
 | The one-time code is always wrong | Check the clock: `timedatectl` on the server must say it is synchronized |
 | Installation failed | The last lines are on the screen, everything is in `/var/log/patfixit-fleet.log` |
 
@@ -140,7 +160,9 @@ More in [the installation guide](docs/UBUNTU-INSTALLATION.md#troubleshooting).
 - It listens on one private address only. The installer refuses a public one. **Don't forward port 7777 on your router.**
 - The first admin needs a code from the server, so a stranger can't take over a new installation.
 - Everyone needs a one-time code. Guessing is stopped after 5 attempts.
-- It stores no passwords in readable form, and has no access to Docker or to your servers.
+- Fleet can only read your servers. Even someone who takes over Fleet gets no shell on them.
+- It checks the SSH host key of each server every time, and stops when it changed.
+- It never reads the environment variables of containers, because they hold passwords.
 
 Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 
@@ -148,8 +170,9 @@ Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 
 | Phase | Result | State |
 |---|---|---|
-| F1 | Installer, login, accounts, audit log | **This version** |
-| F2 | Live view of servers, containers and apps, then alerts, API and MCP | Next |
+| F1 | Installer, login, accounts, audit log | Done |
+| F2a | Live view of servers and containers | **This version** |
+| F2b, F2c | Alerts by Telegram and ntfy, then API tokens and MCP | Next |
 | F3 | Actions with approval, app catalog, backups. Needs `--json` in PatFixIt | Planned |
 | F4 | Power and SAFE TO UNPLUG. Needs a test on real hardware | Planned |
 
