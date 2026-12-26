@@ -12,7 +12,9 @@ COPY backend/requirements.lock ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY backend/ ./
 COPY --from=web /web/dist ./web
-USER 10001:10001
+# With a name: the SSH library refuses to work for a user without one.
+RUN useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin fleet
+USER fleet
 EXPOSE 7777
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=2s --retries=3 \
   CMD ["python", "-c", "import ssl,urllib.request as r; r.urlopen('https://127.0.0.1:7777/readyz', timeout=4, context=ssl._create_unverified_context())"]

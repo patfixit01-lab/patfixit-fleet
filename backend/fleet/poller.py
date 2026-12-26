@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from . import audit
 from .db import get_engine
 from .models import Host, Metric
-from .reports import ContainerReport, HostReport, summary
+from .reports import ContainerReport, HostReport, clean, summary
 from .security import decrypt
 
 log = logging.getLogger("fleet.poller")
@@ -68,6 +68,7 @@ async def connect(t: Target) -> asyncssh.SSHClientConnection:
     except asyncssh.PermissionDenied as e:
         raise Trouble("The server refuses Fleet's key. Was Fleet removed there, or is AllowUsers set?") from e
     except (TimeoutError, OSError, asyncssh.Error) as e:
+        log.warning("server %s: %s: %s", t.id, type(e).__name__, clean(str(e)))
         raise Trouble("No answer over SSH.") from e
 
 
