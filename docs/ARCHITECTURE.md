@@ -1,182 +1,146 @@
 # PatFixIt Fleet: architecture
 
-Status: **proposal, waiting for approval** (25 December 2026). Nothing described here is built.
+Status: **proposal, 25 December 2026. Nothing here is built or approved.**
 
-Related: [audit and repositories](REPOSITORY-INTEGRATION.md) · [framework evaluation](FRAMEWORK-EVALUATION.md) · [security](SECURITY.md) · [API](API-DESIGN.md) · [mobile](MOBILE-APPLICATION.md) · [voice](VOICE-COMMANDS.md) · [roadmap and risks](ROADMAP.md) · [decisions](DECISIONS.md)
+| Document | Content |
+|---|---|
+| [REPOSITORY-INTEGRATION.md](REPOSITORY-INTEGRATION.md) | Audit of the three repositories, and how they work together |
+| [FRAMEWORK-EVALUATION.md](FRAMEWORK-EVALUATION.md) | Existing products, the technology stack, and the app integrations |
+| [SECURITY.md](SECURITY.md) | Threats, login, credentials, approvals, audit |
+| [API-DESIGN.md](API-DESIGN.md) | API, live events, database |
+| [MOBILE-APPLICATION.md](MOBILE-APPLICATION.md) | Phone: web app first, native app later |
+| [VOICE-COMMANDS.md](VOICE-COMMANDS.md) | Dictation that can't run anything |
+| [ROADMAP.md](ROADMAP.md) | Phases, size, risks, decisions |
 
-## In short
+## The proposal in short
 
-Fleet is a **small service that shows what your existing tools already know, on one page**, and later runs a short list of approved PatFixIt actions. It does not replace Portainer, Beszel, Uptime Kuma or Termix.
+**Fleet is a thin control plane, not a new Portainer, Termix or Beszel.** Those already exist, and all three are in the PatFixIt catalog. Fleet builds what PatFixIt is good at, and none of the reviewed products showed:
 
-- **Fleet builds:** the combined view, PatFixIt backup and update status, approvals and the audit log.
-- **Fleet reuses:** Beszel (hosts and containers), Uptime Kuma (uptime), Proxmox's API (VMs and LXCs), Termix (terminal and phone app), Pocket ID (login), ntfy (push), `patfixit.sh` (every change to an app).
+- deploying from the PatFixIt catalog with a verified backup first and a rollback after;
+- showing whether backups are really usable;
+- **SAFE TO UNPLUG** and maintenance mode;
+- one place for approvals and the audit log across all of it.
 
-## Assumptions
-
-The CONTEXT section of the brief arrived with its placeholders unfilled. These assumptions stand in for it. A different answer changes the part named.
-
-| Topic | Assumed | If wrong, this changes |
-|---|---|---|
-| Users | One admin, maybe family with view access | Approval by a second person |
-| Network | Private network plus a VPN (Tailscale or WireGuard) | Access layer |
-| Languages | Python and TypeScript | Backend and agent choice |
-| Hardware | One to three Proxmox nodes, under 200 containers | Polling and database sizing |
-| Budget | No Apple developer fee yet | Phone app choice |
-| Phase 1 is done when | One page shows every container and the status of every VM and LXC | Phase 1 scope |
+The rest is shown through adapters, with a link to the existing app for deep work.
 
 ## Diagram
 
 ```mermaid
 flowchart TB
-  subgraph clients[Your devices, on the LAN or VPN]
-    PWA[Fleet web app / PWA]
-    TXM[Termix app<br/>iOS and Android]
-  end
-  subgraph fleet[Fleet host, Docker Compose]
-    PX[HTTPS: Nginx Proxy Manager]
-    CORE[Fleet Core<br/>FastAPI]
-    WRK[Worker<br/>polling, jobs]
-    DB[(PostgreSQL)]
-    ID[Pocket ID<br/>passkey login]
-    TX[Termix<br/>terminal]
-  end
-  subgraph sources[Existing tools, read-only]
-    BZ[Beszel]
-    UK[Uptime Kuma]
-    PVE[Proxmox API]
-    OTH[NPM, Cloudflare, Immich,<br/>Nextcloud, Home Assistant]
-  end
-  subgraph host[Each PatFixIt host, Phase 3]
-    AG[Fleet agent<br/>no open port]
-    HLP[Root-owned helper<br/>fixed list of actions]
-    ENG[patfixit.sh]
-  end
-  PWA --> PX --> CORE
-  TXM --> PX --> TX
-  CORE --- DB
-  WRK --- DB
-  CORE -. login .-> ID
-  TX -. login .-> ID
-  WRK --> BZ & UK & PVE & OTH
-  WRK --> NT[ntfy push]
-  AG == outbound HTTPS ==> PX
-  AG --> HLP --> ENG
-  TX -- SSH, user without sudo by default --> host
+    subgraph clients["Clients"]
+        web["Web app (PWA)<br/>desktop and phone"]
+        native["Native app, later<br/>Expo"]
+    end
+    vpn["LAN or VPN"]
+    npm["Nginx Proxy Manager<br/>HTTPS, access list"]
+    subgraph fleet["Fleet host, Docker Compose"]
+        core["fleet-core<br/>API, approvals, SAFE, scheduler"]
+        db[("PostgreSQL")]
+    end
+    subgraph hosts["Managed Linux hosts"]
+        gate["Host gate<br/>fixed list of actions"]
+        engine["patfixit.sh"]
+        docker["Docker"]
+        shell["User shell"]
+    end
+    subgraph existing["Existing apps, through adapters"]
+        pve["Proxmox VE"]
+        mon["Beszel, Uptime Kuma"]
+        edge["NPM, Cloudflare"]
+    end
+    term["Termix<br/>terminal, separate login"]
+    ntfy["ntfy"]
+    web --> vpn
+    native --> vpn
+    vpn --> npm
+    npm --> core
+    npm --> term
+    core --> db
+    core -- "SSH, pinned host keys" --> gate
+    gate --> engine
+    engine --> docker
+    core -- "limited tokens" --> existing
+    core --> ntfy
+    term -- "SSH, its own keys" --> shell
 ```
-
-Phase 1 is only the PWA, Core, Worker, PostgreSQL, Pocket ID, and three sources: Beszel, Uptime Kuma and Proxmox.
 
 ## Components
 
-| Part | Job | Size |
+| Component | Does | Does not |
 |---|---|---|
-| **Core** (FastAPI) | API, login session, roles, approvals, audit; serves the web app | M |
-| **Worker** (same image, second process) | Polls sources, runs jobs, sends alerts | M |
-| **Web app** (React, Vite, TypeScript) | Installable PWA, works on a phone | M |
-| **Adapters** (one Python module each) | Turn a tool's API into Fleet's common records | S each |
-| **Agent** (Python, standard library only) | Runs engine commands on a host, calls out only | L |
-| **PostgreSQL** | State, jobs, audit | S |
+| **fleet-core** (FastAPI) | API, login, roles, approvals, audit, scheduler, adapters, SAFE logic. Serves the web app | Hold a Docker socket, or accept free-form commands |
+| **Web app** (React, Vite) | Dashboard, apps, backups, power, approvals. Phone layout first | Hold secrets, or decide what is allowed |
+| **PostgreSQL** | State, job queue, audit | Keep long metrics history. Beszel does that |
+| **Host gate** | A small root-owned program on each host. Runs only actions on its own list | Give a shell |
+| **patfixit.sh** | Does the actual work, as today | Know about Fleet |
+| **Termix** | Terminal, files, remote desktop | Share credentials with Fleet |
 
-Every adapter has the same shape: `check()`, `capabilities()`, `collect()`. An action method exists only once its phase is approved. Every record carries its source, its time, and a state of `ok`, `stale`, `denied` or `unreachable`. **A failed read is shown as unknown, never as healthy.**
+One core process and one database. No Redis, message broker, microservices or Kubernetes: a few hosts and a handful of users don't need them.
 
-### Why the live updates are simple
+## How an action runs
 
-The browser gets changes over Server-Sent Events, which needs only plain HTTPS. The agent uses long polling over HTTPS. The only WebSocket is Termix's own terminal.
+Example: update Immich from a phone.
 
-## Data sources for Phase 1
+1. The app asks for a **plan**. The core runs `update --check immich` through the gate and shows what would change.
+2. The core makes an **operation**: host, action, checked parameters, risk level, expiry.
+3. The user approves. Disruptive actions need a fresh passkey or one-time code.
+4. The core writes the audit entry, then calls the gate over SSH.
+5. The gate checks the action again against its own list, then runs `patfixit.sh update immich`.
+6. Output comes back live as plain text. The result, exit code and any rollback are stored.
+7. On failure, the core offers `diagnose` and the app's logs beside the error.
 
-| Need | Source | Why this one |
-|---|---|---|
-| Hosts: CPU, memory, disk | Beszel | Its agent already connects outward |
-| Containers: state, health, image, stack | Beszel | Already collected; works through a filtered socket (`DOCKER_HOST`) |
-| VMs and LXCs | Proxmox API | Token with separated privileges and the `PVEAuditor` role |
-| Website and service uptime | Uptime Kuma | `/metrics` with an API key |
-| Details and changes | A link to Portainer, Beszel, Kuma or Proxmox | Fleet does not rebuild those screens |
+If the connection is lost in between, the operation becomes **unknown**. It is never shown as succeeded, and never retried by itself.
 
-Beszel says its API structure may change in minor releases. Its adapter is therefore pinned to tested versions and checks the version before reading.
+## Infrastructure agent
 
-## Database
+**Start without an agent.** SSH is already on the hosts, is encrypted, and needs no new open port. The risk of SSH is the shell behind it, so Fleet's keys never get one:
 
-PostgreSQL, with Alembic migrations. Time-series history stays in Beszel; Fleet keeps current state only.
-
-```mermaid
-erDiagram
-  site ||--o{ host : has
-  source ||--o{ resource : reports
-  host ||--o{ resource : runs
-  host ||--o| agent : "Phase 3"
-  host ||--o{ backup_report : has
-  app_user ||--o{ role_grant : has
-  app_user ||--o{ job : requests
-  host ||--o{ job : targets
-  job ||--o{ approval : needs
-  job ||--o{ job_event : logs
-  source ||--o| secret : uses
+```text
+# authorized_keys of a dedicated user, one line for each key
+restrict,command="/usr/local/lib/patfixit/gate read"    ssh-ed25519 AAAA... fleet-read
+restrict,command="/usr/local/lib/patfixit/gate operate" ssh-ed25519 AAAA... fleet-operate
 ```
 
-| Table | Main columns | Phase |
-|---|---|---|
-| `app_user` | id, oidc_subject (unique), display_name, disabled_at | 1 |
-| `role_grant` | user_id, role (`viewer`, `operator`, `admin`), site_id (null = all) | 1 |
-| `session` | id_hash, user_id, created_at, last_seen_at, expires_at, auth_time, revoked_at | 1 |
-| `site` | id, name | 1 |
-| `host` | id, site_id, name, kind (`physical`, `vm`, `lxc`), parent_host_id | 1 |
-| `source` | id, secret_id, kind, base_url, tls_ca, enabled, version_seen, last_ok_at, last_error | 1 |
-| `secret` | id, purpose, ciphertext, nonce, key_id, rotated_at | 1 |
-| `resource` | id, source_id, host_id, kind, external_id, name, state, health, attrs (jsonb), observed_at; unique (source_id, kind, external_id) | 1 |
-| `alert` | id, fingerprint, severity, opened_at, resolved_at, acknowledged_by | 1 |
-| `audit_event` | id, at, actor, action, target, result, detail (jsonb), prev_hash, hash | 1 |
-| `backup_report` | host_id, archive, made_at, verified_at, result, warnings, reported_at | 3 |
-| `agent` | host_id, secret_id, version, last_seen_at, revoked_at | 3 |
-| `enrollment` | token_hash, host_id, expires_at, used_at | 3 |
-| `job` | id, host_id, action, args (jsonb), args_hash, risk, state, requested_by, expires_at, idempotency_key | 5 |
-| `job_event` | job_id, seq, at, stream, text (redacted) | 5 |
-| `approval` | job_id, args_hash, approved_by, auth_time, expires_at, decision | 5 |
+- `restrict` turns off terminals, port forwarding and agent forwarding.
+- The gate reads one JSON request, checks action and parameters against a fixed list, and starts the program with separate arguments. No shell parses the request.
+- The gate **and the copy of `patfixit.sh` it runs** belong to root. A clone in a user's home folder must never be what root runs remotely.
+- The host decides what it allows. Destructive actions are off until its owner turns them on, on the host itself.
 
-Agent keys are stored encrypted in `secret`, like source credentials; see [SECURITY.md](SECURITY.md#agent). The database user that Core runs as may only insert and read `audit_event`, not change or delete it.
+**An agent comes later, only if needed:** for hosts behind NAT, or live events that polling can't give. It would be one static Go program that connects **out** to the core over WebSocket and TLS. Its key pair is made on the host, enrolment uses a one-time token, and it has the same action list as the gate. It listens on no port. Komodo and Beszel both offer this outbound model today.
 
-## Agent (Phase 3)
+## SAFE TO UNPLUG
 
-Only for what no existing tool knows: PatFixIt backup age, verified backups, available updates, `diagnose`.
+The rules in the Console stay exactly as they are and move to the core with the same test cases. Three are added:
 
-1. An admin creates a one-time enrolment token, valid for 15 minutes.
-2. The agent sends it once and receives its own key.
-3. The agent asks `GET /agent/v1/jobs` over HTTPS and waits up to 30 seconds for an answer. **No port is opened on the host.**
-4. It accepts only action names from a **root-owned policy file on that host**. Core cannot extend that list.
-5. It calls a root-owned helper with checked arguments. It never builds a shell command from text.
-6. It drops jobs that have expired, were already run, or name another host.
+1. The core never shows SAFE for the machine it runs on, or for a host that carries it.
+2. The core must not get power from the PoE switch being worked on. The user confirms this for each device.
+3. A client that loses the core stops showing SAFE at once. The state has a short expiry, so an old screen can't claim it.
 
-It is a single readable Python file without packages, run by systemd as its own user, not in the `docker` group. Proxmox nodes do not need it.
+The core has to be on the same network as the device, because the reference check depends on that. A Docker bridge can behave differently, so this is tested on a real network before the feature is offered.
+
+## AI assistant
+
+Optional, off by default. Fleet has to be fully useful without it.
+
+- It gets **read-only** data about one problem: `diagnose`, logs, the failed operation. Known secrets are removed first, and the user sees what will be sent.
+- Logs are untrusted text and can contain instructions. The assistant therefore **has no way to act**. It can suggest an action from the fixed list, which goes through the normal approval.
+- The provider is a setting: a cloud API, or a local model so nothing leaves the network.
+- Redaction can miss things. For sensitive hosts, use a local model or leave it off.
 
 ## Deployment
 
-- **Development:** Dev Container with PostgreSQL and recorded, cleaned replies from each source. No real host needed.
-- **Production:** Docker Compose. Images pinned by digest, non-root, read-only file system, `no-new-privileges`, no Docker socket. Database on an internal network without a published port.
-- **HTTPS:** Nginx Proxy Manager in front, on the LAN or VPN. Cloudflare Tunnel with Access is an option, not the default.
-- **CI (GitHub Actions):** ruff, mypy, pytest with a real PostgreSQL, a migration up-and-down test, TypeScript checks, Playwright, an OpenAPI diff, gitleaks and an image scan. Actions pinned to commit SHAs, as the existing workflow does.
-- **Release:** a tag builds images for amd64 and arm64. You install a release by hand. CI has no access to your servers.
-
-Do not run Fleet's only copy on the machine it watches most closely. If that host fails, Fleet fails too. Uptime Kuma on another machine should watch Fleet.
-
-## Backup and restore of Fleet's own data
-
-| What | How | Where |
+| | Development | Production |
 |---|---|---|
-| PostgreSQL | Nightly `pg_dump -Fc`, plus one before each upgrade | Encrypted with `age` to a second machine or NAS |
-| Fleet master key | Once, by hand | Password manager, **never beside the database backup** |
-| Pocket ID data | Nightly, with its own encryption key kept apart | Same as PostgreSQL |
-| Compose file and settings | Git, without secrets | GitHub |
-| Termix data | Nightly copy while stopped, or its own export | Same as PostgreSQL |
+| Start | Dev container, Compose with a fake host | Compose, images fixed by digest |
+| Hosts | SSH container with a fake `poweroff` | Real hosts, enrolled one by one |
+| HTTPS | Local certificate | Nginx Proxy Manager, certificate by DNS challenge |
+| Data | Thrown away | Nightly dump, encrypted copy, restore test |
 
-Keep 7 daily, 4 weekly and 6 monthly copies. Target: lose at most 24 hours of data, be back within an hour.
+- **Database changes:** Alembic. CI upgrades a copy of the previous version each time. A verified backup comes before every upgrade.
+- **Recovery:** the encryption key is kept outside the database backup. Without it, a restored Fleet can't use its stored credentials, and hosts have to be enrolled again. The restore guide says this first.
+- **If Fleet is down,** `patfixit.sh`, cron backups and alerts keep working. They don't depend on it.
+- **Fleet doesn't update its own host.** That stays a command in a terminal.
 
-**Restore**
-1. Install the same Fleet version on a clean host.
-2. Put the master key back.
-3. `pg_restore` into an empty database, then start Core. Migrations run.
-4. Revoke all sessions. Cancel every job that was waiting. **A restored database must never replay an old action.**
-5. Check that the audit chain is intact and every source answers.
+## GitHub Actions
 
-If the master key is lost, the dashboard data survives but every source token must be entered again. If login is lost, a command on the host (`fleet admin recover`) creates one single-use admin link and writes it to the audit log.
-
-A restore test runs in CI on every release, and by hand once a quarter. A backup that was never restored does not count as one.
+Lint, types, unit tests, API contract, database upgrade, gate tests against a real `sshd`, browser tests at phone size, images for x86 and ARM64, dependency and secret scans. Releases come from a tag only, with signed images and a software list (SBOM).

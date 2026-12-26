@@ -1,100 +1,84 @@
-# Fleet security design
+# Security architecture
 
-Status: proposal. This is about **Fleet**. For the engine, see the `SECURITY.md` in `patfixit-homelab`.
+Fleet can change every machine it manages. The design assumes that one part will fail some day, and limits what that part can do.
 
-Fleet can see everything and later change some things, so it is the most attractive target at home. The aim: **one stolen thing must not be enough to destroy data.**
+## What we defend against
 
-## Rules
+| Threat | Main defence | What is left |
+|---|---|---|
+| Stolen password | Passkey, or password with one-time code. Fresh check for risky actions | A one-time code can be phished. A passkey can't in the same way |
+| Stolen phone or open browser | Short sessions, device list, remote logout, fresh check | Reading is possible until the session ends |
+| **Fleet core taken over** | Hosts accept only listed actions. Destructive ones are off by default | The attacker can use every action a host allows |
+| Someone between core and host | Host keys shown at enrolment and pinned. A changed key blocks the host | The first check depends on the user comparing it |
+| Harmful text in logs or names | Shown as plain text, control characters removed | - |
+| Instructions hidden in logs, aimed at the AI | The AI can't act | It can still give bad advice |
+| Bad update of Fleet | Signed images fixed by digest, pull requests with CI | A compromised maintainer account |
+| Page opened from the internet | LAN or VPN only by default, access list on the proxy | A wrong proxy setting. Fleet warns when it sees a public address |
 
-| Requirement | Design |
+## Login and roles
+
+- **Passkey first.** Password with one-time code as fallback. The first admin is made with a command on the Fleet host, so no "first visitor becomes admin".
+- **Web:** random session ID in a `Secure`, `HttpOnly`, `SameSite=Strict` cookie, stored hashed. Ends after 30 minutes idle and 12 hours in total. Every change needs a CSRF token.
+- **Native app:** access token for 10 minutes, and a refresh token that changes at each use. Reuse of an old one ends the session. Kept in the phone's secure storage.
+- **Limits:** attempts are slowed down for each account and address. Forwarded addresses are only trusted from the configured proxy.
+
+| Role | Can |
 |---|---|
-| MFA | Passkeys through Pocket ID. No passwords in Fleet |
-| Roles | `viewer` reads, `operator` requests actions, `admin` manages sources, users and hosts. Checked on the server for every request; refused unless allowed |
-| Short-lived tokens | Browser session in a secure, HTTP-only cookie: 30 minutes idle, 12 hours at most, can be revoked. No tokens in browser storage |
-| Encrypted credentials | AES-256-GCM, key from a Docker secret file, not from the database. API answers never contain a stored secret |
-| Outbound-only agents | Hosts open no port for Fleet |
-| No raw Docker socket | Not in Core, worker, agent or web app. Beszel's agent gets a filtered, read-only socket |
-| Approval | Destructive jobs need a new passkey check for that exact job |
-| Audit | Every login, change, request, approval, refusal and result |
-| Dictation | Inserts text, never sends Enter. See [VOICE-COMMANDS.md](VOICE-COMMANDS.md) |
+| Viewer | See status, alerts and backup age. No logs, because they can hold secrets |
+| Operator | Also logs, `diagnose`, and actions up to risk level 2, on assigned hosts |
+| Admin | Also users, hosts, credentials and risk level 3 |
 
 ## Risk levels
 
 | Level | Examples | Needs |
 |---|---|---|
-| Read | Status, logs | `viewer` |
-| Low | Back up now, verify a backup | `operator` |
-| Medium | Restart or update one app | `operator`, a summary, a second click |
-| High | Shut down a VM, remove an app (data kept) | `operator`, new passkey check |
-| **Not offered** | Purge, restore, delete a VM, volume or snapshot, storage, firewall or DNS changes | Done by hand on the host |
+| 0 Read | status, health, logs, `update --check` | Login |
+| 1 Safe change | backup now, verify a backup, start an app | Confirmation |
+| 2 Disruptive | update, deploy, restart, remove (keeps data), reboot, power off | Shown plan, confirmation, **fresh passkey or code** |
+| 3 Destructive | purge, restore, delete images or snapshots | All of level 2, typing the name, a verified recent backup where one applies, **and permission set on the host** |
+| Never remote | uninstall, `migrate-store --cleanup`, changes to the gate itself | A terminal on the host |
 
-An approval is tied to the action, target and arguments by a hash. It works once and expires after 5 minutes. If anything changes, it is void. With one admin, that person approves with their passkey; with more, "someone else must approve" can be turned on.
+- An approval is for one operation, with fixed parameters, for 5 minutes, once.
+- `patfixit.sh` doesn't ask when there is no terminal. **The gate therefore refuses level 2 and 3 without an operation number, and the core never relies on the script to ask.**
+- Scheduled jobs may only do levels 0 and 1. A scheduled update needs a separate decision for each host.
+- With one admin there is no second pair of eyes. A rule for two people can be turned on when there are more.
 
-## Agent
+## Host access
 
-- A random 256-bit key per host, stored on the host in a root-owned file that only the agent can read.
-- TLS is always checked. Each request carries an HMAC over method, path, time, a one-time number and the body. Old or repeated requests are refused.
-- To check an HMAC, Core needs the key itself, so it is stored **encrypted** like other credentials, not only as a hash.
-- Jobs name one host, expire after 5 minutes, and have an ID that the host remembers.
-- The list of allowed actions is a **root-owned file on the host**. A hacked Core can only ask for what that file allows.
-- `sudo` allows one root-owned helper with fixed arguments, not `patfixit.sh` directly, no shell, no wildcards.
-- Revoking an agent works at its next request.
-
-**Must be fixed first:** `purge` and `restore` skip their question when there is no terminal ([S1](REPOSITORY-INTEGRATION.md#security-and-safety-issues)). No agent may run before that.
+- Two SSH keys for each host, read and operate, each tied to the gate. Neither gives a shell.
+- The gate's program, its settings and the script it runs belong to root and are not writable by others. `sudo` allows that one program only.
+- The gate keeps its own local log, so an attacker in the core can't erase what happened on the host.
+- One lock for each host. Two operations never run at once.
+- **No management port is opened.** SSH stays limited to the LAN or VPN.
 
 ## Terminal
 
-A terminal cannot be made safe with a list of forbidden commands. Limits come from the account behind it:
+A terminal is unlimited by nature, so the rules above can't apply to it. It stays separate: Termix with its own login and its own keys. Taking over one doesn't open the other. The Fleet audit log says when the terminal was opened from Fleet, not what was typed.
 
-- Termix logs in with its own SSH user per host: **no `sudo`, not in the `docker` group.** Membership of that group equals root.
-- For root work you type your `sudo` password. Termix does not store it.
-- Consequence: Termix's Docker screens do not work with that user. Use Portainer, or Fleet's actions from Phase 5.
-- Host keys are confirmed at setup. An advisory in November was about unconfirmed keys.
-- Plugins: only the ones needed, from the official registry, updated soon after security releases.
-- Session recording is off by default, since recordings can contain secrets.
+## Credentials
 
-## Credentials for each tool
+- Encrypted with envelope encryption: a key for each record, wrapped by a master key, using an established library.
+- The master key is a file, readable by the core only, mounted as a Compose secret. Never in the database, an environment variable, a log or a backup of the database.
+- Never shown again after saving, only replaced. Logs and errors pass through a filter for known secrets.
+- **Limit:** a running core can use its credentials, so whoever controls the core can too. Encryption protects backups and stolen disks.
 
-| Tool | Least access |
-|---|---|
-| Proxmox | Token with privilege separation, `PVEAuditor` |
-| Beszel | Normal user with read-only access to the systems |
-| Uptime Kuma | API key, only good for `/metrics` |
-| Nginx Proxy Manager | Separate user that may only view. The API needs a login, so its password is stored encrypted |
-| Cloudflare | API token limited to reading the chosen zone and tunnel |
-| Immich | API key with `server.about`, `server.statistics`, `server.storage` |
-| Home Assistant | Separate non-admin user. A long-lived token lasts 10 years, so rotate it yearly |
-| Nextcloud | Monitoring token only |
-| Portainer | None. Fleet only links to it |
+## Audit log
 
-Addresses of sources are set by an admin and limited to approved networks. Redirects are not followed and certificates are checked, so Fleet cannot be used to reach other systems.
+- Who, when, from where, which host, which action and parameters, who approved, the result. Refused and failed logins too.
+- Written before the action starts. If it can't be written, the action doesn't run.
+- The core's database role can add entries, but not change or delete them. Each entry holds the hash of the one before it.
+- **Limit:** the database owner can still rewrite everything. A copy goes to another machine for that reason.
+- Never recorded: passwords, tokens, full command output.
 
-## Threats
+## Public access
 
-| Threat | Answer | What remains |
-|---|---|---|
-| Stolen browser session | Short life, new passkey check for high risk | Can read, and do low and medium actions until it ends |
-| Core is hacked | Host-side list, read-only tokens, purge and restore not offered | All status data and stored tokens leak; allowed actions can be abused |
-| Agent key stolen | Works for one host only; can be revoked | False status for that host |
-| Termix is hacked | Users without `sudo` | Whatever those users can read |
-| Database backup stolen | Backup encrypted, master key kept apart | None if both are kept apart |
-| Fake text in logs | Shown as plain text, never as HTML or as a command | Can mislead a reader |
-| Text in logs that instructs the AI | AI has no tools that change anything | A bad suggestion; you decide |
-| Admin deletes traces | Database user cannot change audit rows; linked hashes; daily copy elsewhere | Root on the Fleet host can still stop logging |
-| Bad package or image | Lock files, pinned digests, scans in CI | New, unknown problems |
-| Lost passkey | Two passkeys per admin; recovery on the host | Needs access to the host |
+LAN and VPN are the default. HTTPS works without opening anything, with a certificate by DNS challenge. If your router already forwards 80 and 443 to Nginx Proxy Manager, **a new proxy host can be reachable from the internet at once.** Add the access list before saving it, and test from mobile data with the VPN off.
 
-## AI help
+If public access is ever wanted, put Cloudflare Access or a similar login in front, and leave levels 2 and 3 to LAN and VPN.
 
-Off until you turn it on. It sees only what you pick, after known secret patterns are removed. Removal is never perfect, so a local model is the safer choice for logs. It may explain and suggest a command as text. It cannot run, approve or insert anything.
+## Before the first real host
 
-## Network
-
-- LAN or VPN only by default. No port forwarding.
-- Behind Nginx Proxy Manager, Core trusts forwarded addresses from that proxy alone.
-- If you choose Cloudflare Tunnel: put Access in front, keep Fleet's own login, and remember that Cloudflare can read the traffic.
-- Strict Content Security Policy, no embedding in other pages, protection against cross-site requests, rate limits on login and approval.
-
-## Before each release
-
-Tests for every role on every route, including attempts to reach another host's data; replayed and changed agent messages; changed jobs after approval; secrets missing from logs and API answers. A separate security review before Phase 4 and before Phase 5.
+1. Tests of the gate with hostile input, including fuzzing.
+2. A review of login, approvals and the gate by someone who didn't write them.
+3. A restore of Fleet on a new machine, done once for real.
+4. A written way to cut Fleet off: remove two lines from `authorized_keys`.

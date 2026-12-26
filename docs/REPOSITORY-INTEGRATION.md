@@ -1,99 +1,93 @@
-# Repository audit and integration
+# Repositories: audit and integration
 
-Audited 25 December 2026, read-only, from fresh clones. Public `main` at `f50c1ec`, homelab `main` at `ba1f781`.
+Checked on 25 December 2026 from fresh clones, plus GitHub's API for `patfixit-public`.
 
-## Result
+## What is there
 
-| Repository | What it really is | Verdict |
+| | patfixit-public | patfixit-homelab | patfixit-fleet |
+|---|---|---|---|
+| State | Active | A copy of public | **Empty: no commits, no branches** |
+| `main` | `f50c1ec`, version 20.0.0 | `ba1f781`, version 20.0.0 | - |
+| Code | Bash: `patfixit.sh` (about 3,800 lines), plus about 2,000 lines of tests and tools | **The same `patfixit.sh`, byte for byte** | - |
+| Open pull requests | #23 and #24: Console, PowerShell and WPF. #25: docs | Not checked: no API access | - |
+| Tags and releases | **None** | Not checked for releases | - |
+
+The two copies differ in four files only: `README.md` (links), `CHANGELOG.md` (one line), `docs/BACKUP-RESTORE.md` and `.gitleaksignore`.
+
+## What the code offers
+
+- **Apps:** 36 in one catalog inside `patfixit.sh`. Compose files are generated, so no repository holds a Dockerfile or a Compose file.
+- **Interfaces:** a command line with documented exit codes. **No API and no JSON.** `inventory --tsv` is the only output made for programs.
+- **Outside services:** ntfy alerts, image registries, and Proxmox's own tools (read-only, only on the Proxmox host).
+- **CI:** 14 jobs plus a release job. They cover real deployments, backup and restore, ARM64, socket filtering and secret scanning. This is the strongest part of the project.
+- **Docs:** thorough, and partly checked against the script by a test.
+
+## Findings
+
+Ordered by importance.
+
+| # | Finding | Where | What to do |
+|---|---|---|---|
+| 1 | **Termix is pulled from the project's old address**, `ghcr.io/lukegus/termix:latest`. The project now publishes `ghcr.io/termix-ssh/termix`. Several serious flaws were published in 2025 and 2026; one was fixed only in 2.5.1. **Not checked: whether the old address still gets updates**, because the registry was not reachable from the audit | public, homelab | Check the running version now. Then change the address in a small pull request |
+| 2 | **Whoever can push to `main` can reach root on every host that updates from it.** `main` has no protection or rules | public (homelab not checked) | Require a pull request and passing CI |
+| 3 | The Console trusts any SSH host key at first contact, then sends the password | public, #23 and #24 | Planned already: Console phase 2 |
+| 4 | **`purge`, `restore` and `cleanup` don't ask when there is no terminal.** Right for cron, dangerous for a remote caller | `ask_tty` in `patfixit.sh` | Fleet's gate has to enforce approval itself |
+| 5 | `SECURITY.md` points to private vulnerability reports, but that feature is off | public | Turn it on in the settings |
+| 6 | No tags or releases, although the release job exists. Nothing can depend on a version | public | Tag the next version |
+| 7 | Most images use `:latest`, so a deploy can't be repeated exactly | Catalog | Keep the default, record the digest, use the existing `PIN_` settings |
+| 8 | Portainer, Dockhand, Yacht and Watchtower get the full Docker socket, and cAdvisor can reach it | Catalog | Documented already. Fleet must not add another |
+| 9 | `SECURITY.md` says PatFixIt doesn't encrypt backups. Since 20.0.0 the second copy can be encrypted | public, homelab | Correct the sentence |
+| 10 | **Both repositories claim to be the maintained one.** Homelab's changelog says public moved there; the project now says the opposite | homelab | See "Moving homelab over" |
+
+A secret scan with gitleaks found nothing in the 93 commits of public or the 11 of homelab that it read.
+
+## Reuse, improve, integrate, retire
+
+| Part | Verdict | Why |
 |---|---|---|
-| `patfixit-homelab` | PatFixIt 20.0.0: one Bash script (3,824 lines) that runs 36 apps | **Reuse and improve.** The only home of the engine |
-| `patfixit-public` | The same engine, plus an unmerged Windows Console | **Retire** after moving the Console |
-| `patfixit-fleet` | **Empty on GitHub** when audited. No branch, no commit | **Build** Fleet here |
+| `patfixit.sh` | **Reuse** as the engine | Tested with real deployments. A rewrite would lose that |
+| Its output | **Improve:** add `--json` | Fleet must not read text made for people |
+| Backup, verify, rollback | **Reuse** | The reason to use PatFixIt |
+| Filtered Docker socket | **Reuse** | Solves read-only access already |
+| Console SAFE logic | **Reuse the rules**, port the code | The tests become shared cases for both versions |
+| Console window (WPF) | **Retire later** | Windows only. Keep it until the web version does the same |
+| Termix, Beszel, Uptime Kuma, Dozzle, ntfy | **Integrate** | In the catalog already |
+| Yacht, File Browser | **Retire** for new installs | Both abandoned upstream |
+| Portainer, Dockhand | Keep as the user's choice | Fleet needs neither |
+| Copy of the script in homelab | **Retire** | Two copies will drift apart |
 
-`patfixit.sh` is **byte for byte the same** in both repositories (Git object `da96add`). Only four files differ: `README.md`, `CHANGELOG.md`, `docs/BACKUP-RESTORE.md` and `.gitleaksignore`.
+## How the three work together
 
-The local `patfixit-fleet` clone on this PC is not empty. Its unpublished `main` is a third copy of the engine, and it has Console branches.
-
-### The repositories contradict each other
-
-- Homelab's changelog says it is "now the only maintained repository".
-- Public received the same engine change on 25 December, and three open pull requests ([23](https://github.com/patfixit01-lab/patfixit-public/pull/23), [24](https://github.com/patfixit01-lab/patfixit-public/pull/24), [25](https://github.com/patfixit01-lab/patfixit-public/pull/25)) add the Console there.
-- The notice that would send visitors to homelab was never merged (`docs/moved-to-homelab`).
-
-## What exists
-
-| Area | Finding |
-|---|---|
-| Languages | Bash (engine, tests); PowerShell 5.1 and 7 with WPF (Console, unmerged). No Python, TypeScript, web or mobile code |
-| Services | 36 apps, each with a Compose file the script generates. No Compose files or Dockerfiles in Git |
-| API | None. Output is text; only `inventory --tsv` is easy to parse |
-| CI | 13 jobs: ShellCheck, actionlint, gitleaks, Compose checks, real app deploys, backup, update rollback. Actions pinned to SHAs, read-only token. Latest `main` run passed in both repositories |
-| Docs | README, security, backup, deployment, Docker socket, migration, troubleshooting. Checked by CI |
-| Releases | None published, although a release job exists |
-| Branch protection | **Off** on `main` in public and homelab |
-
-## Verdict per item
-
-| Item | Verdict | Note |
-|---|---|---|
-| `patfixit.sh` deploy, update, rollback | **Reuse** | Fleet calls it, never copies it |
-| Backup, verify, restore | **Reuse** | Stronger than most tools: checks, database dumps, test restore |
-| Filtered Docker sockets | **Reuse** | Same pattern for Beszel's agent |
-| Test suite and CI | **Reuse** | Copy the CI habits to Fleet |
-| ntfy alerts | **Integrate** | Fleet sends to the same place |
-| `inventory`, `diagnose`, `sysinfo`, `update --check` | **Improve** | Need JSON output |
-| JSON work on `feat/stage-d` (unmerged) | **Improve** | Has JSON for three commands. Port the idea; the branch is 54 commits behind |
-| Confirmation without a terminal | **Improve first** | See S1 below |
-| `proxmox` command | **Integrate** | Keep for the host; Fleet uses the Proxmox API |
-| Portainer, Beszel, Uptime Kuma, Homarr, Termix, NPM | **Integrate** | Already in the catalog |
-| Windows Console: SAFE TO UNPLUG logic | **Reuse** | Unique, tested. Move to homelab |
-| Console: scan, health, command menu | **Retire** later | Once Fleet covers it |
-| Yacht, Filebrowser | **Retire** | The catalog itself marks them abandoned and archived |
-| Homarr 0.x support | **Retire** later | Keeps a direct Docker socket |
-| Merged branches in public | **Retire** | Clean up after archiving; nothing is lost |
-
-## Security and safety issues
-
-No secret-shaped strings were found in the full history of either repository. That scan looks for known key formats only; CI's gitleaks scan also passes.
-
-| # | Severity | Issue | Evidence | Fix |
-|---|---|---|---|---|
-| S1 | **High for Fleet** | `purge` and `restore` **skip their confirmation when there is no terminal**, which is how any agent would call them. `purge` deletes app data | Tested: the prompt function approves when input is not a terminal | Require `PATFIXIT_CONFIRM`, as `migrate-store` already does |
-| S2 | **High for Fleet** | "Read-only" commands write as root: every command creates folders, rotates logs and may rewrite cron scripts | Read | A real read-only path |
-| S3 | **High for Fleet** | No fixed install path, and the data folder depends on the sudo user. A root rule for a script in a user-writable clone equals root for that user | Read; the wrong-folder case was tested in the earlier proposal | Root-owned `/usr/local/bin/patfixit` with a fixed data folder |
-| S4 | Medium | `update` takes no lock, unlike backup and restore | Read | One lock for all three |
-| S5 | Medium | Portainer, Yacht, Dockhand and Watchtower hold the real Docker socket, which equals root. Documented | Read | Deploy only what is used; Fleet never gets it |
-| S6 | Medium | 29 lines of the script use `:latest` images, so versions can change without a commit | Counted | `PIN_` settings exist; use them for what Fleet reads |
-| S7 | Medium | Duplicati can read all data and backups, yet listens on all interfaces like a normal app | Read | Move it to `ADMIN_BIND` |
-| S8 | Medium | Console accepts any SSH host key on first use, then sends the password. Documented | Read | Pin keys (its Phase 2) |
-| S9 | Low | `SECURITY.md` says PatFixIt does not encrypt backups, but the second copy can be encrypted | Read | Correct the text |
-| S10 | Low | No branch protection | Read from GitHub | Require a pull request and passing CI |
-
-## How the repositories work together
-
-```mermaid
-flowchart LR
-  H[patfixit-homelab<br/>engine, Console] -- "versioned JSON contract" --> F[patfixit-fleet<br/>Core, web app, agent]
-  P[patfixit-public<br/>archived] -. "notice: moved" .-> H
+```text
+patfixit-public     The engine: patfixit.sh, catalog, host gate, Console until retired.
+      |             Publishes tagged releases, a JSON schema and checksums.
+      v
+patfixit-fleet      The platform: core, web app, adapters, native app later.
+      |             Uses a released engine version. Never copies the script.
+      v
+patfixit-homelab    The reference setup: Compose files and examples that install
+                    released versions of both. No application code.
 ```
 
-The only link is a **contract**: the engine prints JSON with a `schema_version`, and Fleet says which versions it accepts. Homelab keeps the schema and example outputs. Fleet's CI tests against those examples. Homelab never depends on Fleet and works without it.
+**Rules**
 
-Changes needed in homelab, each its own pull request:
+1. Code lives in one place. A second copy fails review.
+2. Fleet depends on a released engine version, and checks the version on each host.
+3. The JSON format has a version and a schema in public. Fleet's CI tests the oldest and the newest supported engine.
+4. Real names, addresses and secrets go in none of them, because all three are public. Your own inventory lives in Fleet's database, or in a separate **private** repository.
 
-1. S1, the confirmation fix. Worth doing even without Fleet.
-2. S2 and S3: fixed path and true read-only mode.
-3. `--json` for `status`, `inventory`, `diagnose`, `update --check`, and a new `backups` list.
-4. S4: one lock.
+### Moving homelab over
 
-## Starting patfixit-fleet
+Needs your approval. Correct the changelog note, point the README to public, tag the last commit, then replace the script with the reference setup in a pull request. History stays. If you don't want a reference setup, archive the repository instead.
 
-Decided on 25 December 2026: `main` starts with only a README, so no third copy of the engine is published. A licence file is still missing; MIT would match the other repositories.
+## Keeping them in step
 
-The local clone's own `main` and Console branches were not published. They share no history with the new `main`, so do not push them here. The Console belongs in homelab.
+| When | Then |
+|---|---|
+| Public publishes a release | A scheduled job in Fleet opens a pull request with the new version and runs the contract tests |
+| Fleet publishes a release | The same kind of job in homelab opens a pull request with the new image digests |
+| CI fails on `main` in any of them | One alert to ntfy |
 
-## Retiring patfixit-public
+Nothing merges by itself. Each repository looks for updates on its own schedule, so none needs a token that can write to another.
 
-1. Decide on pull requests 23 to 25; move the Console to homelab with its history.
-2. Merge the "moved" notice.
-3. Archive the repository on GitHub. Archiving can be undone; **do not delete it**, as old clones may point to it.
+`self-update` for hosts is built on the local branch `phase-1c-update-check` and paused. Once releases exist, it should follow signed releases instead of `main`.
