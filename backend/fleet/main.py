@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import __version__, alerts, console, operations, poller, servers, tokens
+from . import __version__, alerts, console, discovery, operations, poller, servers, tokens
 from .api import router
 from .config import get_settings
 from .db import get_engine
@@ -33,7 +33,8 @@ MAX_BODY = 64 * 1024
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    work = (poller.supervise, operations.supervise, alerts.supervise) if get_settings().poll else ()
+    work = (poller.supervise, operations.supervise, alerts.supervise,
+            discovery.supervise, discovery.supervise_checks) if get_settings().poll else ()
     tasks = [asyncio.create_task(f()) for f in work]
     yield
     for task in tasks:
@@ -120,6 +121,7 @@ app.include_router(router)
 app.include_router(servers.router)
 app.include_router(operations.router)
 app.include_router(console.router)
+app.include_router(discovery.router)
 app.include_router(tokens.router)
 app.include_router(alerts.router)
 app.include_router(servers.public)

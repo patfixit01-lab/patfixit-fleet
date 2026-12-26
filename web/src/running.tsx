@@ -2,6 +2,7 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Action, api, type Host, type Running, type Said as Answer } from "./api";
 import { Live, Question, Said, serviceActions } from "./control";
+import { DiscoveryPanel } from "./discovery";
 import { ContainerState, rank } from "./servers";
 import { NAMES } from "./several";
 import { message, Notice, size, useLoad } from "./ui";
@@ -48,6 +49,7 @@ export function CommandCenter() {
       {ready.length > 0 && <CommandLine hosts={ready} ask={ask} />}
       {asked && <Question {...asked} close={() => setAsked(undefined)} started={started} />}
       {shown && <Live key={shown} id={shown} jump close={() => setShown(undefined)} ended={ended} />}
+      <DiscoveryPanel />
       {ready.filter((h) => h.platform !== "windows").length > 1 && many.length > 0 && (
         <>
           <h2>On many servers</h2>

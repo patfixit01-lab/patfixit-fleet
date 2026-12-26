@@ -48,7 +48,8 @@ def clean():
     with get_engine().begin() as c:
         c.execute(text("ALTER TABLE audit_log DISABLE TRIGGER USER"))
         c.execute(text("TRUNCATE users, recovery_codes, sessions, attempts, settings, audit_log, hosts, "
-                       "host_metrics, join_codes, operations, api_tokens, alerts RESTART IDENTITY"))
+                       "host_metrics, join_codes, operations, api_tokens, alerts, inventory, "
+                       "discovery_events, integrations RESTART IDENTITY"))
         c.execute(text("ALTER TABLE audit_log ENABLE TRIGGER USER"))
 
 
@@ -83,6 +84,8 @@ class Browser:
         assert self.password(name, password).status_code == 200
         self.secret = self.call("POST", "/auth/totp/enroll").json()["secret"]
         r = self.call("POST", "/auth/totp/verify", {"code": self.code(-1)})
+        if r.status_code == 401:  # the clock went on to the next code in between
+            r = self.call("POST", "/auth/totp/verify", {"code": self.code(-1)})
         assert r.status_code == 200, r.text
         return r.json()
 

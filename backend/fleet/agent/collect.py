@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 
-VERSION = 2
+VERSION = 3
 PATH = "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin:/snap/bin"
 
 
@@ -21,14 +21,36 @@ def read(path):
         return ""
 
 
-def run(*command, timeout=12):
-    """Output of a command, or None when it is missing, fails or hangs."""
+def run(*command, timeout=12, partly=False):
+    """Output of a command, or None when it is missing, fails or hangs. partly: also what it said before it failed."""
     try:
         r = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                            timeout=timeout, env={"PATH": PATH, "LC_ALL": "C"})
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 or partly else None
+
+
+def disks():
+    """Disks of this server. Network drives are left out: a dead one would hang everything."""
+    found, zfs = [], {}
+    for line in (run("df", "-l", "-PTB1", "-x", "tmpfs", "-x", "devtmpfs", "-x", "overlay", "-x", "squashfs", "-x",
+                     "efivarfs", timeout=5) or "").splitlines()[1:]:
+        f = line.split(None, 6)
+        if len(f) != 7:
+            continue
+        d = {"device": f[0], "mount": f[6], "total": int(f[2]), "used": int(f[3]), "free": int(f[4])}
+        if f[1] == "zfs":
+            pool = f[0].split("/")[0]
+            if pool not in zfs or d["used"] > zfs[pool]["used"]:
+                zfs[pool] = d
+        elif f[0].startswith("/dev/") and f[0] not in [x["device"] for x in found]:
+            found.append(d)
+    # Virtual machines use a pool without showing up in df, so the pool itself is asked. df is only the second choice.
+    for line in (run("zpool", "list", "-Hpo", "name,size,allocated,free", timeout=5) or "").splitlines():
+        name, total, used, free = line.split("\t")
+        zfs[name] = {"device": name, "mount": name, "total": int(total), "used": int(used), "free": int(free)}
+    return list(zfs.values()) + found
 
 
 def host():
@@ -43,15 +65,10 @@ def host():
         if os.path.exists(os.path.join("/sys/class/net", name.strip(), "device")):
             v = values.split()
             rx, tx = rx + int(v[0]), tx + int(v[8])
-    disks = []
-    for line in (run("df", "-PB1", "-x", "tmpfs", "-x", "devtmpfs", "-x", "overlay", "-x", "squashfs", "-x", "efivarfs",
-                     timeout=5) or "").splitlines()[1:]:
-        f = line.split(None, 5)
-        if len(f) == 6 and f[0].startswith("/dev/") and f[0] not in [d["device"] for d in disks]:
-            disks.append({"device": f[0], "mount": f[5], "total": int(f[1]), "used": int(f[2]), "free": int(f[3])})
-    if not disks:  # some systems, such as containers, have no /dev disk
+    drives = disks()
+    if not drives:  # some systems, such as containers, have no /dev disk
         d = shutil.disk_usage("/")
-        disks.append({"device": "/", "mount": "/", "total": d.total, "used": d.used, "free": d.free})
+        drives.append({"device": "/", "mount": "/", "total": d.total, "used": d.used, "free": d.free})
     temperature = read("/sys/class/thermal/thermal_zone0/temp").strip()
     failed = run("systemctl", "--failed", "--no-legend", "--plain", timeout=5)
     throttled = "".join(read(p) for p in glob.glob("/sys/devices/platform/soc*/*firmware/get_throttled")[:1]).strip()
@@ -64,7 +81,7 @@ def host():
         "memory_total": memory.get("MemTotal", 0),
         "memory_used": memory.get("MemTotal", 0) - memory.get("MemAvailable", 0),
         "swap_total": memory.get("SwapTotal", 0), "swap_used": memory.get("SwapTotal", 0) - memory.get("SwapFree", 0),
-        "disks": disks[:20], "temperature": int(temperature) / 1000 if temperature.lstrip("-").isdigit() else None,
+        "disks": drives[:20], "temperature": int(temperature) / 1000 if temperature.lstrip("-").isdigit() else None,
         "net_rx": rx, "net_tx": tx,
         "failed_services": None if failed is None else [s.split()[0] for s in failed.splitlines() if s.split()][:20],
         "reboot_required": os.path.exists("/run/reboot-required"),
@@ -76,7 +93,9 @@ def host():
 FORMAT = "{{json .Name}}\t{{json .Config.Image}}\t{{json .State.Status}}\t" \
          "{{if .State.Health}}{{json .State.Health.Status}}{{else}}\"\"{{end}}\t{{json .RestartCount}}\t" \
          "{{json .State.StartedAt}}\t{{json .State.ExitCode}}\t" \
-         "{{json (index .Config.Labels \"com.docker.compose.project\")}}"
+         "{{json (index .Config.Labels \"com.docker.compose.project\")}}\t" \
+         "{{json (index .Config.Labels \"org.opencontainers.image.source\")}}\t" \
+         "{{json (index .Config.Labels \"com.docker.compose.depends_on\")}}\t{{json .State.OOMKilled}}"
 
 
 # Part of the system, or shown elsewhere. Everything else that others can connect to counts as an app.
@@ -110,8 +129,45 @@ def services():
              "ports": sorted(found[n])[:20]} for i, n in enumerate(names)]
 
 
+def network():
+    """This server's own network cards, and the devices it has talked to lately. Sends nothing into the network."""
+    try:
+        cards = json.loads(run("ip", "-j", "addr", "show", timeout=5) or "")
+        seen = json.loads(run("ip", "-j", "-4", "neigh", "show", timeout=5) or "[]")
+    except ValueError:
+        return None, None
+    virtual = re.compile(r"lo|veth.*|docker\d+|br-[0-9a-f]{12}|virbr.*|cni.*|flannel.*|cali.*|tap.*|fw(br|pr|ln).*")
+    own = [{"name": c["ifname"], "mac": c.get("address", ""),
+            "addresses": [a["local"] for a in c.get("addr_info", []) if a.get("scope") == "global" and "local" in a
+                          and not a.get("temporary")][:20]}
+           for c in cards if c.get("ifname") and not virtual.fullmatch(c["ifname"])]
+    names = {c["name"] for c in own}
+    near = [{"ip": n["dst"], "mac": n["lladdr"].lower()} for n in seen if n.get("lladdr") and n.get("dev") in names
+            and not {"FAILED", "INCOMPLETE"} & set(n.get("state", []))]
+    return own[:100], near[:500]
+
+
+def guests():
+    """Machines of Proxmox on this server. Only their names are taken: the files can hold passwords."""
+    found = []
+    for folder, kind, word in (("qemu-server", "vm", "name"), ("lxc", "container", "hostname")):
+        for path in sorted(glob.glob(f"/etc/pve/{folder}/[0-9]*.conf"))[:500]:
+            top = read(path).split("\n[", 1)[0]  # below that are snapshots
+            name = re.search(rf"^{word}:\s*(\S+)", top, re.M)
+            found.append({"id": os.path.basename(path)[:-5], "type": kind, "name": name.group(1) if name else ""})
+    return found if os.path.isdir("/etc/pve") else None
+
+
+def units():
+    text = run("systemctl", "list-units", "--type=service", "--state=running", "--no-legend", "--plain", "--no-pager",
+               timeout=5)
+    return None if text is None else [n for n in (x.split()[0] for x in text.splitlines() if x.split())
+                                      if not re.match(r"(user|getty|serial-getty|sshd|systemd-.*)@", n)][:500]
+
+
 def containers():
-    return dict(docker(), services=services())
+    own, seen = network()
+    return dict(docker(), services=services(), units=units(), interfaces=own, neighbors=seen, guests=guests())
 
 
 def docker():
@@ -122,17 +178,24 @@ def docker():
         return {"v": VERSION, "docker": "no answer", "containers": []}
     found = {}
     if ids.split():
-        for line in (run("docker", "inspect", "-f", FORMAT, *ids.split()[:300]) or "").splitlines():
-            name, image, state, health, restarts, started, code, project = (json.loads(x) for x in line.split("\t"))
+        # A container can end between the two commands. Docker then fails, after it has told about all others.
+        told = run("docker", "inspect", "-f", FORMAT, *ids.split()[:300], partly=True)
+        if not told:  # nothing about any of them: that is not the same as having none
+            return {"v": VERSION, "docker": "no answer", "containers": []}
+        for line in told.splitlines():
+            name, image, state, health, restarts, started, code, project, source, depends, oom = (
+                json.loads(x) for x in line.split("\t"))
             found[name.lstrip("/")] = {"name": name.lstrip("/"), "image": image, "state": state, "health": health,
-                                       "restarts": restarts, "started_at": started, "exit_code": code,
+                                       "restarts": restarts, "started_at": started, "exit_code": code, "oom": oom,
+                                       "source": source or "",
+                                       "depends": [d.split(":")[0] for d in (depends or "").split(",") if d][:50],
                                        "project": project or "", "ports": "", "cpu": None, "memory": None}
         for line in (run("docker", "ps", "-a", "--format", "{{.Names}}\t{{.Ports}}") or "").splitlines():
             name, _, ports = line.partition("\t")
             if name in found:
                 found[name]["ports"] = ports
-        for line in (run("docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}")
-                     or "").splitlines():
+        for line in (run("docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}",
+                         partly=True) or "").splitlines():
             name, cpu, memory = line.split("\t")
             if name in found:
                 found[name]["cpu"], found[name]["memory"] = number(cpu.rstrip("%")), size(memory.split("/")[0])

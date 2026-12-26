@@ -20,6 +20,7 @@ What is built in version 0.4. The design for later phases is in [SECURITY_PLAN.m
 - **Passwords:** Argon2id. Unknown names take as long as wrong passwords and get the same answer.
 - **One-time codes:** required for everyone, each works once. The setup is encrypted with the master key (AES-256-GCM).
 - **Guessing:** after 5 failures for one name from one address, or 20 from one address, 15 minutes of waiting.
+- **A stolen session is not enough:** changing accounts, sign-up, alerts and discovery, making tokens and join codes, and approving or removing servers need a one-time code from the last 5 minutes, like risky actions.
 - **Sessions:** 30 minutes idle, 12 hours in total. Only a hash is stored. A new role, a new password or switching off an account ends them.
 - **Other websites:** strict cookie, CSRF token, origin check, and a content policy that allows scripts from Fleet only.
 - **Servers:** each has a key of its own, encrypted with the master key. The host key comes with the join code over a pinned connection, is approved by an admin, and is checked at each connection. A changed one blocks the server.
@@ -40,7 +41,7 @@ The server has this list itself (`/usr/local/lib/patfixit-fleet/act`) and checks
 - **One at a time** for each server. It goes on when the connection or Fleet is lost, and Fleet finds the result afterwards. Without an answer the result is "not known", never "done".
 - **On many servers:** only check, check-up, back up, update and clean up. The last two go one server after the other and stop when one fails.
 - **Removing an app keeps its data.** Deleting data and restoring a backup are not on the list. Neither are the firewall, SSH and user accounts.
-- **Services that the server or Fleet needs can't be stopped:** SSH, Docker, systemd, the network, VPNs, the firewall and Proxmox. They can be restarted.
+- **Services that the server or Fleet needs can't be stopped:** SSH, Docker, systemd, the network, Wi-Fi, VPNs, tunnels (`cloudflared`), the firewall and Proxmox. They can be restarted. Another name for one of them is recognized.
 - **Fleet can't stop itself:** its own containers are refused.
 - **`patfixit.sh`** is downloaded when a server joins, from one fixed commit of patfixit-homelab, and used only when its SHA-256 is the one in Fleet's code. Only root can change it there.
 - **Output** can hold private things, so viewers don't see it. Fleet keeps it for 30 days. Who read container logs is in the audit log.
@@ -96,7 +97,6 @@ On servers, "Clean up images" deletes images that no container uses, and keeps t
 - Someone with root on the server can read everything and rewrite the audit log.
 - A one-time code can be phished. Passkeys can't, but they need a host name and are not built yet.
 - Images follow a version tag (`postgres:17-alpine`), not a fixed digest. An update can bring a newer minor version.
-- Approving an account needs no fresh one-time code yet.
 - Whoever takes over Fleet can read the state of all servers, and run the actions on every server with control. That includes installing apps, which run as root. Connect servers that only need watching as "Look only".
 - Users see all customers. Limiting a user to one customer is not built yet, so don't give customers an account.
 - "Switch off server" can't tell when it is safe to unplug.

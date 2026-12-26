@@ -19,7 +19,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from . import audit
-from .auth import ROLES, Admin, Db, Reader, check_limit, client_ip, count_attempt, now, problem
+from .auth import ROLES, Admin, Db, FreshAdmin, Reader, check_limit, client_ip, count_attempt, now, problem
 from .config import get_settings
 from .models import Host, JoinCode, Metric
 from .poller import OFFLINE_AFTER, key_context, look_again, try_now
@@ -110,7 +110,7 @@ def windows_command(address: str, control: bool) -> str:
 
 
 @router.post("/hosts/join-code", status_code=201)
-def make_join_code(s: Admin, request: Request, db: Db, body: NewCode | None = None) -> dict[str, Any]:
+def make_join_code(s: FreshAdmin, request: Request, db: Db, body: NewCode | None = None) -> dict[str, Any]:
     code, expires = new_code(), now() + timedelta(minutes=10)
     db.execute(delete(JoinCode).where(JoinCode.expires_at < now()))
     db.add(JoinCode(code_hash=digest(normalize_code(code)), created_by=s.user.username, expires_at=expires))
@@ -158,6 +158,10 @@ def join(body: Join, request: Request, db: Db) -> dict[str, str]:
     if host is None:
         host = Host(address=address, created_at=now(), private_key=b"")
         db.add(host)
+    elif host.status != "waiting" and address not in (ip, get_settings().allowed_hosts[0]):
+        # Fleet's own server is the exception: it is seen with an address of Docker.
+        raise problem(409, "address_taken", f"{address} belongs to another server that is connected already. Remove "
+                      "that one in Fleet first.")
     # Joining again always needs a new approval, also for a server that was approved before.
     key = asyncssh.generate_private_key("ssh-ed25519")
     host.name, host.port, host.host_key = name, body.port, body.host_key
@@ -214,17 +218,22 @@ def problems(h: Host, online: bool) -> list[dict[str, str]]:
             found.append(("critical", f"Container {c['name']} is unhealthy", key))
         elif c["state"] == "restarting":
             found.append(("critical", f"Container {c['name']} keeps restarting", key))
+        elif c["state"] == "exited" and c["exit_code"] == 137 and c.get("oom"):
+            found.append(("critical", f"Container {c['name']} ran out of memory and stopped", key))
         elif c["state"] == "exited" and c["exit_code"] not in (0, 137, 143):  # 137 and 143: stopped by someone
             found.append(("warning", f"Container {c['name']} stopped with error {c['exit_code']}", key))
     if (h.containers or {}).get("docker") == "no answer":
         found.append(("warning", "Docker doesn't answer", "docker"))
     if s.get("failed_services"):
         found.append(("warning", "Failed: " + ", ".join(s["failed_services"][:5]), "services"))
+    for i in h.integrations:
+        if i.health == "bad":
+            found.append(("warning", f"{i.name} doesn't answer on port {i.port}", f"integration {i.id}"))
     if s.get("reboot_required"):
         found.append(("info", "Needs a restart to finish updates", "reboot"))
     if agent_of(h) < AGENT_VERSION:
-        found.append(("info", "Fleet's program there is older and can't do everything. Connect this server again with "
-                      "\"Add server\"", "program"))
+        found.append(("info", "Fleet's program there is older and doesn't find everything. Connect this server again "
+                      "with \"Add server\"", "program"))
     order = {"critical": 0, "warning": 1, "info": 2}
     return [{"level": level, "text": t, "key": key} for level, t, key in sorted(found, key=lambda x: order[x[0]])]
 
@@ -314,7 +323,7 @@ def host(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
 
 
 @router.post("/hosts/{host_id}/approve", status_code=204)
-def approve(host_id: int, s: Admin, request: Request, db: Db) -> None:
+def approve(host_id: int, s: FreshAdmin, request: Request, db: Db) -> None:
     h = db.get(Host, host_id, with_for_update=True)
     if h is None or h.status != "waiting":
         raise problem(409, "not_waiting", "This server isn't waiting for approval.")
@@ -335,7 +344,7 @@ def change(host_id: int, body: HostChange, s: Admin, request: Request, db: Db) -
 
 
 @router.delete("/hosts/{host_id}", status_code=204)
-def remove(host_id: int, s: Admin, request: Request, db: Db) -> None:
+def remove(host_id: int, s: FreshAdmin, request: Request, db: Db) -> None:
     h = _host(db, host_id)
     db.delete(h)
     audit.write(db, s.user.username, client_ip(request), "host.remove", f"{h.name} ({h.address})")

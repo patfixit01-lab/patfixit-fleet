@@ -70,7 +70,7 @@ VIEWS = {
 # Without these the server or Fleet's way to it would be gone. They can be restarted, but not stopped.
 NEEDED = re.compile(r"(sshd?|docker|containerd|dbus|dbus-broker|networking|NetworkManager|netplan.*|systemd-.*|user@.*|"
                     r"user-runtime-dir@.*|getty@.*|polkit|tailscaled|zerotier-one|wg-quick@.*|openvpn.*|ufw|nftables|"
-                    r"firewalld|pve.*|corosync)\.service")
+                    r"firewalld|pve.*|corosync|wpa_supplicant(@.*)?|iwd|cloudflared|netbird)\.service")
 
 
 class Refused(Exception):
@@ -133,8 +133,12 @@ def container(name):
 
 
 def loaded_service(name):
-    if output(["systemctl", "show", "-p", "LoadState", "--value", name], timeout=10) != "loaded\n":
+    """Its real name. A service can have several, such as dbus-org.freedesktop.login1 for systemd-logind."""
+    text = output(["systemctl", "show", "-p", "Id", "-p", "LoadState", name], timeout=10) or ""
+    said = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    if said.get("LoadState") != "loaded" or not said.get("Id"):
         raise Refused("There is no such service on the server.")
+    return said["Id"]
 
 
 def check(action, target):
@@ -156,7 +160,7 @@ def check(action, target):
             if target not in [a["name"] for a in catalog()]:
                 raise Refused("This app is not in the PatFixIt catalog.")
     else:
-        if action == "service.stop" and NEEDED.fullmatch(target):
+        if action == "service.stop" and (NEEDED.fullmatch(target) or NEEDED.fullmatch(loaded_service(target))):
             raise Refused("The server or Fleet needs this service. It can be restarted, but not stopped.")
         loaded_service(target)
     return [part.replace("{}", target or "") for part in ACTIONS[action][1]]

@@ -153,6 +153,21 @@ try:
         assert "SECRET" not in text, "environment variables are shown"
         assert "SECRET" not in ssh_gate("containers"), "environment variables leave the server"
 
+    # Discovery: the baseline comes alone, a check needs a yes, and a change is noticed
+    items = wait("inventory", 120, lambda: call("GET", "/inventory"))
+    kinds = {i["kind"] for i in items}
+    print({k: sum(i["kind"] == k for i in items) for k in kinds}, flush=True)
+    assert {"server", "service", "unit", "interface"} <= kinds
+    assert any(i["data"]["addresses"] and i["data"]["mac"] for i in items if i["kind"] == "interface")
+    pg = next(i for i in call("GET", "/integrations") if i["key"] == "postgres")
+    assert pg["state"] == "available" and call("POST", "/integrations", {"item_id": pg["item_id"]})["health"] == "ok"
+    if any(i["name"] == "W3SVC" for i in items):  # the web server of Windows goes, and comes back
+        for step, word in (("Stop-Service W3SVC -Force", "gone"), ("Start-Service W3SVC", "back")):
+            powershell(step)
+            call("POST", "/discovery/scan")
+            wait(f"W3SVC is {word}", 120, lambda word=word: any(c["name"] == "W3SVC" and c["change"] == word
+                                                                for c in call("GET", "/discovery/changes")))
+
     # What Fleet's key can start, tried past Fleet
     assert ssh_gate("whoami; dir").startswith("{") and "platform" in ssh_gate("powershell")
     for say in ("{}", "{ nonsense", '{"do":"shell"}', '{"do":"view","name":"shell","target":"","lines":1}',
@@ -172,7 +187,8 @@ try:
     powershell("Start-Service sshd")
     wait("back alone", 150, lambda: call("GET", "/hosts/1")["online"])
 
-    # Joining again as look only takes control away
+    # Joining again as look only takes control away. The last one-time code is too old by now
+    call("POST", "/auth/fresh-code", {"code": pyotp.TOTP(secret).now()})
     join = call("POST", "/hosts/join-code", {"platform": "windows"})
     assert "Done. Now approve" in powershell(join["command"], input=join["code"] + "\n").stdout
     assert '"error"' in ssh_gate('{"do":"services"}')

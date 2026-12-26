@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from . import audit
-from .auth import TOKEN_PREFIX, Admin, Db, client_ip, now, problem
+from .auth import TOKEN_PREFIX, Admin, Db, FreshAdmin, client_ip, now, problem
 from .models import ApiToken
 from .reports import clean
 from .security import digest, new_token
@@ -30,9 +30,7 @@ def tokens(s: Admin, db: Db) -> list[dict[str, Any]]:
 
 
 @router.post("/tokens", status_code=201)
-def make(body: NewToken, s: Admin, request: Request, db: Db) -> dict[str, Any]:
-    if not s.fresh:
-        raise problem(403, "code_needed", "Type a new code from your authenticator app.")
+def make(body: NewToken, s: FreshAdmin, request: Request, db: Db) -> dict[str, Any]:
     if (db.scalar(select(func.count()).select_from(ApiToken)) or 0) >= MAX_TOKENS:
         raise problem(409, "too_many", "Delete a token first.")
     token, name = TOKEN_PREFIX + new_token(), clean(body.name) or "unnamed"

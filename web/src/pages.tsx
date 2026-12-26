@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { api, type Device, type Entry, type Host, type Me, type Overview, type Role, type User } from "./api";
+import { adminApi } from "./fresh";
 import { Alerts } from "./alerts";
 import { HostGrid } from "./servers";
 import { QuickActions } from "./several";
@@ -88,7 +89,7 @@ export function UsersPage() {
     try { await f(); } catch (e) { setBad(message(e)); }
     await Promise.all([reload(), settings.reload()]);
   };
-  const change = (u: User, body: object) => run(() => api("PATCH", `/users/${u.id}`, body));
+  const change = (u: User, body: object) => run(() => adminApi("PATCH", `/users/${u.id}`, body));
   const waiting = data?.filter((u) => u.status === "pending") ?? [];
   const others = data?.filter((u) => u.status !== "pending") ?? [];
   return (
@@ -119,7 +120,7 @@ export function UsersPage() {
       </ul>
       {settings.data && (
         <label className="check"><input type="checkbox" checked={settings.data.signup}
-          onChange={(e) => run(() => api("PATCH", "/settings", { signup: e.target.checked }))} />
+          onChange={(e) => run(() => adminApi("PATCH", "/settings", { signup: e.target.checked }))} />
           People on this network can request an account</label>
       )}
     </>
@@ -150,7 +151,8 @@ const ACTIONS: Record<string, string> = {
   "login": "Login", "logout": "Logout", "setup": "First admin created", "setup.code": "Setup code made on the server",
   "totp.setup": "Authenticator set up", "account.request": "Asked for an account", "account.refuse": "Account refused",
   "user.change": "Account changed", "user.reset": "Account reset on the server", "session.end": "Session ended",
-  "password.change": "Password changed", "settings.change": "Setting changed", "host.code": "Join code made", "host.code.cancel": "Join codes cancelled", "command.run": "Command",
+  "password.change": "Password changed", "settings.change": "Setting changed", "host.code": "Join code made", "host.code.cancel": "Join codes cancelled", "command.run": "Command", "discovery.change": "Changes found", "discovery.scan": "Scan started", "discovery.settings": "Discovery changed", "discovery.reviewed": "Changes reviewed",
+  "integration.approve": "Check approved", "integration.remove": "Check removed", "integration.move": "Check follows a new port", "inventory.ignore": "Set aside", "inventory.offer": "Offered again",
   "host.join": "Server asked to join", "host.approve": "Server approved", "host.remove": "Server removed", "host.change": "Server renamed or moved", "alerts.change": "Alerts changed",
   "host.blocked": "Server blocked", "action.start": "Action started", "action.end": "Action ended", "logs.read": "Logs read",
   "code.fresh": "New code for an action", "token.create": "API token made", "token.delete": "API token deleted",

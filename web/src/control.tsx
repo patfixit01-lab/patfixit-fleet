@@ -1,6 +1,7 @@
 /** Everything that changes a server: buttons, the question before, live output, apps, logs and the activity list. */
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { type Action, api, ApiError, type AppList, type Container, type HostDetails, type Operation, type Said as Answer, type Unit } from "./api";
+import { Changes } from "./discovery";
 import { useFreshCode } from "./fresh";
 import { Output } from "./output";
 import { message, Notice, useLoad, when } from "./ui";
@@ -332,6 +333,8 @@ export function ActivityPage({ detail }: { detail: string }) {
           </li>
         ))}
       </ul>
+      <h2>Found by discovery</h2>
+      <Changes />
     </>
   );
 }

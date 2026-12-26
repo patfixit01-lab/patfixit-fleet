@@ -4,7 +4,7 @@ from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-AGENT_VERSION = 2  # of the program that join.sh puts on a server. Older ones keep working, but know less.
+AGENT_VERSION = 3  # of the program that join.sh puts on a server. Older ones keep working, but know less.
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+")
 
 
@@ -63,8 +63,11 @@ class Container(Strict):
     restarts: Size = 0
     started_at: Text = ""
     exit_code: Annotated[int, Field(ge=-(2**31), le=2**31)] = 0
+    oom: bool = False  # the system ended it, because there was no memory left
     project: Text = ""
     ports: Text = ""
+    source: Text = ""  # where its code lives, when the image says so
+    depends: Annotated[list[Text], Field(max_length=50)] = []
     cpu: Percent | None = None
     memory: Size | None = None
 
@@ -76,10 +79,34 @@ class Service(Strict):
     ports: Annotated[list[Annotated[int, Field(ge=0, le=65535)]], Field(max_length=20)] = []
 
 
+class Interface(Strict):
+    name: Text
+    mac: Text = ""
+    addresses: Annotated[list[Text], Field(max_length=20)] = []
+
+
+class Neighbor(Strict):
+    """Another device that this server has talked to. Nobody scans for it."""
+    ip: Annotated[str, Field(pattern=r"^\d{1,3}(\.\d{1,3}){3}$")]
+    mac: Annotated[str, Field(pattern="^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")]
+
+
+class Guest(Strict):
+    """A virtual machine or container of Proxmox or Hyper-V on this server."""
+    id: Text
+    name: Text = ""
+    type: Text = ""
+
+
 class ContainerReport(Strict):
     docker: Annotated[str, Field(pattern="^(ok|missing|no answer)$")]
     containers: Annotated[list[Container], Field(max_length=300)]
     services: Annotated[list[Service], Field(max_length=100)] = []
+    # None: the program on that server is older, or this can't be read there.
+    units: Annotated[list[Text], Field(max_length=500)] | None = None
+    interfaces: Annotated[list[Interface], Field(max_length=100)] | None = None
+    neighbors: Annotated[list[Neighbor], Field(max_length=500)] | None = None
+    guests: Annotated[list[Guest], Field(max_length=500)] | None = None
 
 
 def share(used: float, total: float) -> float | None:
