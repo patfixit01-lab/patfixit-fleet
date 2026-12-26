@@ -1,0 +1,129 @@
+"""Goes through the whole web app in a real browser.
+Usage: python e2e.py URL SETUP_CODE SCREENSHOT_FOLDER
+"""
+import sys
+import time
+
+import pyotp
+from playwright.sync_api import expect, sync_playwright
+
+url, setup_code, shots = sys.argv[1:4]
+PASSWORD = "correct horse battery"
+problems: list[str] = []
+
+
+def watch(page):
+    page.on("console", lambda m: problems.append(m.text) if m.type == "error" and "status of 4" not in m.text else None)
+    page.on("pageerror", lambda e: problems.append(str(e)))
+
+
+def no_sideways_scroll(page, name):
+    page.wait_for_timeout(250)
+    page.screenshot(path=f"{shots}/{name}.png", full_page=True)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"{name} scrolls sideways"
+
+
+def enroll(page, offset=-1):
+    page.get_by_text("Type it in by hand").click()
+    secret = page.locator("details pre").inner_text().replace(" ", "")
+    assert page.locator("img.qr").evaluate("i => i.naturalWidth") > 100, "the QR code is not shown"
+    page.get_by_label("Code from your app").fill(pyotp.TOTP(secret).at(time.time() + 30 * offset))
+    page.get_by_role("button", name="Log in").click()
+    expect(page.get_by_role("heading", name="Save your recovery codes")).to_be_visible()
+    codes = page.locator(".codes li").all_inner_texts()
+    assert len(codes) == 10
+    return secret, codes
+
+
+def password_login(page, name, password=PASSWORD):
+    page.get_by_label("User name").fill(name)
+    page.get_by_label("Password", exact=True).fill(password)
+    page.get_by_role("button", name="Continue").click()
+
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(channel="chrome")
+    desk = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 800}).new_page()
+    phone = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844}, is_mobile=True,
+                                has_touch=True).new_page()
+    watch(desk), watch(phone)
+
+    desk.goto(url)
+    expect(desk.get_by_role("heading", name="Set up Fleet")).to_be_visible()
+    no_sideways_scroll(desk, "1-setup")
+    desk.get_by_label("Setup code").fill(setup_code)
+    desk.get_by_label("User name").fill("boss")
+    desk.get_by_label("Password", exact=False).first.fill(PASSWORD)
+    desk.get_by_label("Password again").fill("something else entirely")
+    desk.get_by_role("button", name="Create admin").click()
+    expect(desk.get_by_role("alert")).to_contain_text("different")
+    desk.get_by_label("Password again").fill(PASSWORD)
+    desk.get_by_role("button", name="Create admin").click()
+    expect(desk.get_by_role("heading", name="Log in")).to_be_visible()
+    password_login(desk, "boss", "not the password")
+    expect(desk.get_by_role("alert")).to_contain_text("Wrong user name or password")
+    password_login(desk, "boss")
+    expect(desk.locator("img.qr")).to_be_visible()
+    no_sideways_scroll(desk, "2-authenticator")
+    _, codes = enroll(desk)
+    expect(desk.get_by_role("button", name="Open Fleet")).to_be_disabled()
+    desk.get_by_label("I saved these codes").check()
+    desk.get_by_role("button", name="Open Fleet").click()
+    expect(desk.get_by_role("heading", name="Overview")).to_be_visible()
+    expect(desk.get_by_text("Not connected").first).to_be_visible()
+
+    phone.goto(url)
+    no_sideways_scroll(phone, "3-phone-login")
+    phone.get_by_role("button", name="Request an account").click()
+    phone.get_by_label("User name").fill("anna")
+    phone.get_by_label("Password", exact=False).first.fill(PASSWORD)
+    phone.get_by_label("Password again").fill(PASSWORD)
+    phone.get_by_role("button", name="Send request").click()
+    expect(phone.get_by_role("heading", name="Request sent")).to_be_visible()
+    phone.get_by_role("button", name="Back to login").click()
+    password_login(phone, "anna")
+    expect(phone.get_by_role("alert")).to_contain_text("approve")
+
+    desk.reload()
+    expect(desk.get_by_text("1 account is waiting")).to_be_visible()
+    no_sideways_scroll(desk, "4-overview")
+    desk.get_by_role("button", name="Review").click()
+    desk.get_by_label("Role for anna").select_option("operator")
+    no_sideways_scroll(desk, "5-users")
+    desk.get_by_role("button", name="Approve").click()
+    expect(desk.get_by_label("Role of anna")).to_have_value("operator")
+
+    password_login(phone, "anna")
+    expect(phone.locator("img.qr")).to_be_visible()
+    no_sideways_scroll(phone, "6-phone-authenticator")
+    enroll(phone)
+    phone.get_by_label("I saved these codes").check()
+    phone.get_by_role("button", name="Open Fleet").click()
+    expect(phone.get_by_role("heading", name="Overview")).to_be_visible()
+    assert phone.get_by_role("link", name="Users").count() == 0
+    no_sideways_scroll(phone, "7-phone-overview")
+    phone.get_by_role("link", name="Account").click()
+    expect(phone.get_by_text("This device")).to_be_visible()
+    phone.get_by_label("Light colors").check()
+    no_sideways_scroll(phone, "8-phone-account-light")
+
+    desk.get_by_role("link", name="Audit log").click()
+    expect(desk.get_by_text("Account changed")).to_be_visible()
+    no_sideways_scroll(desk, "9-audit")
+    desk.get_by_role("link", name="Users").click()
+    desk.get_by_role("button", name="Switch off").click()
+    desk.get_by_role("button", name="Really switch off").click()
+    expect(desk.get_by_text("Switched off", exact=True)).to_be_visible()
+    phone.reload()
+    expect(phone.get_by_role("heading", name="Log in")).to_be_visible()
+
+    desk.get_by_role("button", name="Log out").click()
+    password_login(desk, "boss")
+    desk.get_by_role("button", name="I don't have my phone").click()
+    desk.get_by_label("Recovery code").fill(codes[0])
+    desk.get_by_role("button", name="Log in").click()
+    expect(desk.get_by_role("heading", name="Users")).to_be_visible()  # back on the page from before
+    browser.close()
+
+assert not problems, problems
+print("Browser test passed")
