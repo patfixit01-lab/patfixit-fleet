@@ -1,6 +1,6 @@
 # Fleet security design
 
-Status: approved on 25 December 2026, not built yet. This is about **Fleet**. For the engine, see the `SECURITY.md` in `patfixit-homelab`.
+Status: approved on 25 December 2026, not built yet. This is about **Fleet**. For the engine, see the `SECURITY.md` in `patfixit-public`.
 
 Fleet can see everything and later change some things, so it is the most attractive target at home. The aim: **one stolen thing must not be enough to destroy data.**
 

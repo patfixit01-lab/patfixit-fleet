@@ -6,7 +6,7 @@ Status: approved on 25 December 2026. Each phase starts only after you approve i
 |---|---|---|---|
 | 0 | This proposal | S | No |
 | **1** | **One read-only page: all containers and VMs** | M | No |
-| 2 | Engine is safe to call from a program | M | Only `patfixit-homelab` code |
+| 2 | Engine is safe to call from a program | M | Only `patfixit-public` code |
 | 3 | Backup status, agent, more integrations | L | Installs an agent |
 | 4 | Terminal and dictation | M | You type commands |
 | 5 | A few actions with approval | L | Yes |
@@ -38,7 +38,7 @@ If Beszel does not run on every Docker host yet, installing its agent there with
 
 ## Phase 2: engine contract
 
-In `patfixit-homelab`: confirmation fix (S1), read-only mode, fixed path, JSON, one lock. Details in [REPOSITORY-INTEGRATION.md](REPOSITORY-INTEGRATION.md#how-the-repositories-work-together). It does not depend on Phase 1. **S1 is worth doing at once.**
+In `patfixit-public`: confirmation fix (S1), read-only mode, fixed path, JSON, one lock. Details in [REPOSITORY-INTEGRATION.md](REPOSITORY-INTEGRATION.md#how-the-repositories-work-together). It does not depend on Phase 1. **S1 is worth doing at once.**
 
 **Done when** old output and exit codes are unchanged, JSON is checked against a schema, and no destructive command runs without explicit confirmation.
 

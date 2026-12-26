@@ -1,13 +1,15 @@
 # Repository audit and integration
 
+> **Updated after the audit ([D18](DECISIONS.md)):** the engine and the Console stay in `patfixit-public`. `patfixit-homelab` becomes the reference setup. The verdicts below follow that; the findings are as audited.
+
 Audited 25 December 2026, read-only, from fresh clones. Public `main` at `f50c1ec`, homelab `main` at `ba1f781`.
 
 ## Result
 
 | Repository | What it really is | Verdict |
 |---|---|---|
-| `patfixit-homelab` | PatFixIt 20.0.0: one Bash script (3,824 lines) that runs 36 apps | **Reuse and improve.** The only home of the engine |
-| `patfixit-public` | The same engine, plus an unmerged Windows Console | **Retire** after moving the Console |
+| `patfixit-homelab` | PatFixIt 20.0.0: one Bash script (3,824 lines) that runs 36 apps | **Change** into the reference setup, without a copy of the script |
+| `patfixit-public` | The same engine, plus an unmerged Windows Console | **Reuse and improve.** The only home of the engine and the Console |
 | `patfixit-fleet` | **Empty on GitHub** when audited. No branch, no commit | **Build** Fleet here |
 
 `patfixit.sh` is **byte for byte the same** in both repositories (Git object `da96add`). Only four files differ: `README.md`, `CHANGELOG.md`, `docs/BACKUP-RESTORE.md` and `.gitleaksignore`.
@@ -46,11 +48,11 @@ The local `patfixit-fleet` clone on this PC is not empty. Its unpublished `main`
 | Confirmation without a terminal | **Improve first** | See S1 below |
 | `proxmox` command | **Integrate** | Keep for the host; Fleet uses the Proxmox API |
 | Portainer, Beszel, Uptime Kuma, Homarr, Termix, NPM | **Integrate** | Already in the catalog |
-| Windows Console: SAFE TO UNPLUG logic | **Reuse** | Unique, tested. Move to homelab |
+| Windows Console: SAFE TO UNPLUG logic | **Reuse** | Unique, tested. Stays in public |
 | Console: scan, health, command menu | **Retire** later | Once Fleet covers it |
 | Yacht, Filebrowser | **Retire** | The catalog itself marks them abandoned and archived |
 | Homarr 0.x support | **Retire** later | Keeps a direct Docker socket |
-| Merged branches in public | **Retire** | Clean up after archiving; nothing is lost |
+| Merged branches in public | **Retire** | Clean up later; nothing is lost |
 
 ## Security and safety issues
 
@@ -73,13 +75,14 @@ No secret-shaped strings were found in the full history of either repository. Th
 
 ```mermaid
 flowchart LR
-  H[patfixit-homelab<br/>engine, Console] -- "versioned JSON contract" --> F[patfixit-fleet<br/>Core, web app, agent]
-  P[patfixit-public<br/>archived] -. "notice: moved" .-> H
+  P[patfixit-public<br/>engine, Console] -- "versioned JSON contract" --> F[patfixit-fleet<br/>Core, web app, agent]
+  P -- "released version" --> H[patfixit-homelab<br/>reference setup]
+  F -- "released version" --> H
 ```
 
-The only link is a **contract**: the engine prints JSON with a `schema_version`, and Fleet says which versions it accepts. Homelab keeps the schema and example outputs. Fleet's CI tests against those examples. Homelab never depends on Fleet and works without it.
+The only link is a **contract**: the engine prints JSON with a `schema_version`, and Fleet says which versions it accepts. Public keeps the schema and example outputs. Fleet's CI tests against those examples. Public never depends on Fleet and works without it.
 
-Changes needed in homelab, each its own pull request:
+Changes needed in public, each its own pull request:
 
 1. S1, the confirmation fix. Worth doing even without Fleet.
 2. S2 and S3: fixed path and true read-only mode.
@@ -90,10 +93,14 @@ Changes needed in homelab, each its own pull request:
 
 Decided on 25 December 2026: `main` starts with only a README, so no third copy of the engine is published. A licence file is still missing; MIT would match the other repositories.
 
-The local clone's own `main` and Console branches were not published. They share no history with the new `main`, so do not push them here. The Console belongs in homelab.
+The local clone's own `main` and Console branches were not published. They share no history with the new `main`, so do not push them here. The Console belongs in public.
 
-## Retiring patfixit-public
+## Turning patfixit-homelab into the reference setup
 
-1. Decide on pull requests 23 to 25; move the Console to homelab with its history.
-2. Merge the "moved" notice.
-3. Archive the repository on GitHub. Archiving can be undone; **do not delete it**, as old clones may point to it.
+Each step is a pull request of its own, after your approval.
+
+1. Correct its changelog, which says homelab is the only maintained repository, and point its README to public.
+2. Tag the last commit that holds the script.
+3. Replace the script, tests and CI with Compose files and examples that install released versions of the engine and Fleet. No real names, addresses or secrets: the repository is public.
+
+Step 3 waits until both have a release. Nothing is removed from the history.

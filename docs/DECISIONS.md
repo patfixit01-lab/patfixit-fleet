@@ -21,6 +21,7 @@ Short record of what was decided and why. All were **approved** on 25 December 2
 | D15 | LAN or VPN only by default | Fleet reaches everything, so it should be hard to reach | You need access without a VPN |
 | D16 | AI is off by default, reads redacted data and can only suggest | Logs are untrusted text and may contain secrets | None |
 | D17 | `patfixit-fleet` `main` starts with only a README (decided by you, 25 December 2026) | No third copy of the engine | None |
+| D18 | **Replaces D3 and answers Q2.** `patfixit-public` is the only home of `patfixit.sh` and the Windows Console. `patfixit-homelab` becomes the reference setup, without a copy of the script (decided by you, 25 December 2026) | Public has the full history, the open Console pull requests and the Console CI | None |
 
 ## Changed from earlier plans
 
@@ -30,5 +31,5 @@ An earlier proposal and the roadmap in `patfixit-public` say a server and an age
 
 | # | Question | Default |
 |---|---|---|
-| Q2 | Where does the Windows Console live? | `patfixit-homelab` |
+| Q2 | Where does the Windows Console live? | Answered by D18: `patfixit-public` |
 | Q3 | The unfilled CONTEXT answers | The assumptions in [ARCHITECTURE.md](ARCHITECTURE.md#assumptions) |
