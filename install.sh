@@ -55,8 +55,8 @@ private_ip() {  # private networks, and 100.64.0.0/10, which VPNs such as Tailsc
 check_system() {
     local id version arch mem free
     id=$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"'); version=$(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"')
-    if [[ $id != ubuntu || $version != 24.04 ]]; then
-        [[ $ANY_OS == true ]] || die "This is $id $version. Only Ubuntu 24.04 is tested. To try anyway, add --any-os"
+    if [[ $id != ubuntu || ( $version != 24.04 && $version != 26.04 ) ]]; then
+        [[ $ANY_OS == true ]] || die "This is $id $version. Only Ubuntu 24.04 and 26.04 are tested. To try anyway, add --any-os"
         say "Warning: $id $version is not tested."
     fi
     arch=$(uname -m); [[ $arch == x86_64 || $arch == aarch64 ]] || die "$arch is not supported (needs x86_64 or aarch64)"
@@ -205,8 +205,11 @@ key_id() { sha256sum "$SECRETS/master_key" | cut -c1-16; }
 
 cmd_backup() {
     need_install
-    local f; f=$BACKUPS/fleet-$(date +%Y%m%d-%H%M%S)-$(key_id).dump
-    [[ -e $f ]] && die "$f exists already"
+    local f="" key; key=$(key_id)
+    until [[ -n $f && ! -e $f ]]; do  # one from this second exists already: wait for the next
+        [[ -z $f ]] || sleep 1
+        f=$BACKUPS/fleet-$(date +%Y%m%d-%H%M%S)-$key.dump
+    done
     compose exec -T db pg_dump -U fleet -d fleet -Fc > "$f.part" 2>> "$LOG" || { rm -f "$f.part"; die "The backup failed. See $LOG"; }
     [[ $(compose exec -T db pg_restore --list < "$f.part" 2>> "$LOG") == *"TABLE DATA public users"* ]] || { rm -f "$f.part"; die "The backup is not readable"; }
     mv "$f.part" "$f"; (cd "$BACKUPS" && sha256sum "$(basename "$f")" > "$(basename "$f").sha256")
@@ -274,7 +277,7 @@ PatFixIt Fleet
 Options:
   --address IP       address to listen on (default: this server's own)
   --yes              don't ask (never enough to delete data)
-  --any-os           try on something other than Ubuntu 24.04
+  --any-os           try on something other than Ubuntu 24.04 or 26.04
   --delete-data      with uninstall: delete the data as well
 TXT
 }
