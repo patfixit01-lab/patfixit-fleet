@@ -88,9 +88,9 @@ async def ask(connection: asyncssh.SSHClientConnection, word: str, seconds: floa
     async def read() -> bytes:
         process: Any  # bytes, although the library declares text
         async with connection.create_process(word, encoding=None, stderr=asyncssh.DEVNULL) as process:
-            if say:
-                process.stdin.write(say)
-                process.stdin.write_eof()
+            # Windows' SSH server doesn't tell a program which word was asked for, so it comes this way as well.
+            process.stdin.write(say or word.encode() + b"\n")
+            process.stdin.write_eof()
             data = b""
             while chunk := await process.stdout.read(65536):
                 data += chunk

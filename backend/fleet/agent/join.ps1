@@ -178,7 +178,7 @@ if (-not $others.Count) {
     [void](& icacls.exe $Keys /setowner "*$AdminsSid"); [void](& icacls.exe $Keys /inheritance:r /grant "*${AdminsSid}:F" /grant "*${SystemSid}:F")
 }
 
-$test = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$Dir\gate.ps1"
+$test = 'host' | & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$Dir\gate.ps1"
 if (-not ([string]$test).StartsWith('{')) { Stop-Here "The program for reading the state doesn't work here" }
 $hash = [Security.Cryptography.SHA256]::Create()
 $print = [Convert]::ToBase64String($hash.ComputeHash([Convert]::FromBase64String(($hostKey -split ' ')[1]))).TrimEnd('=')

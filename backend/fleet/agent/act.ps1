@@ -1,5 +1,5 @@
 # PatFixIt Fleet, on a managed Windows server with control: the fixed list of actions. gate.ps1 loads this file.
-# It takes one JSON request on standard input. There is no way to pass a command, an option or a path.
+# It takes one JSON request ($Request). There is no way to pass a command, an option or a path.
 $ActVersion = 1
 $Ops = Join-Path $Here 'ops'
 $TaskName = 'PatFixIt Fleet'
@@ -201,10 +201,8 @@ function Get-Services {
 
 function Get-Answer {
     try {
-        $in = [Console]::OpenStandardInput(); $buffer = New-Object byte[] 8193; $n = 0
-        while ($n -lt $buffer.Length -and ($got = $in.Read($buffer, $n, $buffer.Length - $n)) -gt 0) { $n += $got }
-        if ($n -gt 8192) { Refuse 'This request is too large.' }
-        try { $r = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString($buffer, 0, $n)) } catch { Refuse 'This request can not be read.' }
+        if ($Request.Length -gt 8192) { Refuse 'This request is too large.' }
+        try { $r = ConvertFrom-Json $Request } catch { Refuse 'This request can not be read.' }
         if ($r -isnot [Management.Automation.PSCustomObject]) { Refuse 'This request is not valid.' }
         $keys = (@($r.PSObject.Properties | ForEach-Object { $_.Name }) | Sort-Object) -join ' '
         $wanted = @{ start = 'action do op target'; follow = 'do offset op'; logs = 'do target'; view = 'do lines name target'; services = 'do' }
