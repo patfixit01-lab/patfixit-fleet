@@ -109,7 +109,7 @@ def command_center(page):
     expect(page.locator(".live strong").first).to_contain_text("Stop service")
     expect(page.locator(".live .state")).to_have_text("Done", timeout=60000)
     expect(app).to_have_count(0, timeout=60000)
-    page.get_by_role("link", name="Servers").click()
+    page.get_by_role("link", name="Servers", exact=True).click()
     page.locator(".host").click()
     page.get_by_role("button", name="Show all services").click()
     page.get_by_label("Search services").fill("fleet-test-app")
@@ -122,13 +122,13 @@ def lose_and_find_again(page):
         subprocess.run(["sudo", *command], check=False)
     sudo("systemctl", "stop", "ssh.socket", "ssh.service")
     sudo("pkill", "-KILL", "-u", "patfixit-fleet")
-    page.get_by_role("link", name="Servers").click()
+    page.get_by_role("link", name="Servers", exact=True).click()
     expect(page.locator(".host .state")).to_have_text("Offline", timeout=90000)
     page.get_by_role("link", name="Command center").click()
     expect(page.locator(".notice.warn")).to_contain_text("doesn't answer")
     sudo("systemctl", "start", "ssh.service")
     expect(page.get_by_label("Command", exact=True)).to_be_visible(timeout=120000)
-    page.get_by_role("link", name="Servers").click()
+    page.get_by_role("link", name="Servers", exact=True).click()
     page.locator(".host").click()
 
 
@@ -159,12 +159,12 @@ def control_this_machine(page):
     page.get_by_role("button", name="Run on 1 server").click()
     expect(page.locator(".state")).to_have_text("Done", timeout=180000)
     no_sideways_scroll(page, "16-command-center")
-    page.get_by_role("link", name="Servers").click()
+    page.get_by_role("link", name="Servers", exact=True).click()
     page.locator(".host").click()
 
 
 def connect_this_machine(desk, phone):
-    desk.get_by_role("link", name="Servers").click()
+    desk.get_by_role("link", name="Servers", exact=True).click()
     desk.get_by_role("link", name="Add server").click()
     expect(desk.get_by_label("Look and control")).to_be_checked()
     desk.get_by_role("button", name="Make a join code").click()
