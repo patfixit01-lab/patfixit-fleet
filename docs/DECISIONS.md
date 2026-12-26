@@ -10,6 +10,14 @@ Decided on 25 December 2026. They answer the open questions in [ROADMAP.md](ROAD
 | 4 | Fleet is reachable from LAN and VPN only, behind Nginx Proxy Manager with HTTPS and an access list |
 | 5 | `patfixit-homelab` becomes the reference setup, without a copy of the script |
 | 6 | Fleet runs on an always-on machine that is not powered by the PoE switch |
+| 7 | **Changes 4.** The standard address is `https://<server-ip>:7777`, on the LAN or VPN address only. Nginx Proxy Manager with a hostname is optional |
+| 8 | HTTPS always, also on the IP address, with a local certificate authority made by the installer |
+| 9 | Password with a one-time code (TOTP) is the standard login, and required for everyone. Passkeys need a hostname, so they are offered only there. New accounts wait for an admin |
+| 10 | **Adds to 1.** Fleet collects live metrics itself, over SSH, and keeps 24 hours. Longer history stays in Beszel |
+| 11 | Alerts go to Telegram and ntfy, and are on by default for every approved host. Telegram can't change or approve anything |
+| 12 | Fleet has API tokens and an MCP server. AI can read and propose, never approve or run |
+| 13 | F1 and F2 don't wait for `--json`. The gate reads the system and Docker directly, and uses `inventory --tsv`. Backup details and all actions still wait for a tagged release with `--json` |
+| 14 | A server joins with a one-time token and one approval by an admin. Nothing is scanned and logged in to |
 
 These documents replace the first plan in this repository, which made homelab the home of the engine and used Pocket ID and its own agent.
 

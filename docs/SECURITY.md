@@ -17,7 +17,8 @@ Fleet can change every machine it manages. The design assumes that one part will
 
 ## Login and roles
 
-- **Passkey first.** Password with one-time code as fallback. The first admin is made with a command on the Fleet host, so no "first visitor becomes admin".
+- **Password with a one-time code,** required for everyone. Passkeys are offered when Fleet has a hostname, because they don't work on an IP address.
+- The first admin needs a setup code that the installer prints on the Fleet host, so no "first visitor becomes admin". Other accounts can be requested on the sign-up page and have no access until an admin approves them.
 - **Web:** random session ID in a `Secure`, `HttpOnly`, `SameSite=Strict` cookie, stored hashed. Ends after 30 minutes idle and 12 hours in total. Every change needs a CSRF token.
 - **Native app:** access token for 10 minutes, and a refresh token that changes at each use. Reuse of an old one ends the session. Kept in the phone's secure storage.
 - **Limits:** attempts are slowed down for each account and address. Forwarded addresses are only trusted from the configured proxy.
