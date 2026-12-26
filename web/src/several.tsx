@@ -1,8 +1,9 @@
 /** The command center: one action on many servers. */
 import { useState } from "react";
-import { type Action, api, ApiError, type Host, type Operation } from "./api";
+import { type Action, api, type Host, type Operation } from "./api";
 import { Status } from "./control";
-import { Field, Form, Notice, useLoad } from "./ui";
+import { useFreshCode } from "./fresh";
+import { Form, Notice, useLoad } from "./ui";
 
 const NAMES = ["apps.check", "host.diagnose", "apps.backup", "apps.update", "host.cleanup"];
 const IN_TURN = ["apps.update", "host.cleanup"];
@@ -19,18 +20,13 @@ export function CommandCenter() {
   const { data: actions } = useLoad<Action[]>("/actions");
   const [chosen, setChosen] = useState<number[]>([]);
   const [name, setName] = useState("apps.check");
-  const [needed, setNeeded] = useState(false);
-  const [code, setCode] = useState("");
+  const { field, guard } = useFreshCode();
   const [answers, setAnswers] = useState<Answer[]>();
   const ready = hosts?.filter((h) => h.control && h.status === "active" && h.online) ?? [];
   const usable = NAMES.map((n) => actions?.find((a) => a.action === n)).filter((a): a is Action => !!a);
   const picked = chosen.filter((id) => ready.some((h) => h.id === id));
   const toggle = (ids: number[], on: boolean) => setChosen((c) => (on ? [...new Set([...c, ...ids])] : c.filter((x) => !ids.includes(x))));
-  const run = async () => {
-    if (needed) { await api("POST", "/auth/fresh-code", { code }); setNeeded(false); setCode(""); }
-    try { setAnswers(await api<Answer[]>("POST", "/operations", { action: name, host_ids: picked })); }
-    catch (e) { if (e instanceof ApiError && e.code === "code_needed") setNeeded(true); else throw e; }
-  };
+  const run = () => guard(async () => setAnswers(await api<Answer[]>("POST", "/operations", { action: name, host_ids: picked })));
   if (answers) return <Results answers={answers} hosts={hosts ?? []} back={() => setAnswers(undefined)} />;
   return (
     <>
@@ -60,8 +56,7 @@ export function CommandCenter() {
               </fieldset>
             );
           })}
-          {needed && <Field label="New code from your authenticator app" value={code} onChange={(e) => setCode(e.target.value)}
-            inputMode="numeric" autoComplete="one-time-code" autoFocus required />}
+          {field}
         </Form>
       )}
     </>

@@ -1,6 +1,6 @@
 [project]
 name = "patfixit-fleet"
-version = "0.3.0"
+version = "0.3.1"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115", "uvicorn>=0.32", "sqlalchemy>=2.0.36", "alembic>=1.14", "psycopg[binary]>=3.2",

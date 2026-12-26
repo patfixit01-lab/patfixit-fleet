@@ -166,8 +166,15 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .live { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.1rem; margin: 0 0 1.5rem; }
 .live .row { justify-content: flex-start; margin-bottom: .5rem; }
 .live .row button { margin-left: auto; }
-.live p { margin: 0 0 .5rem; }
-.live pre, .logs pre { max-height: 22rem; overflow: auto; margin: 0; letter-spacing: 0; font-size: .8125rem; line-height: 1.45; overflow-wrap: anywhere; }
+.live > p { margin: 0 0 .5rem; }
+.output { max-height: 24rem; overflow: auto; padding: .6rem .75rem; background: var(--field); border: 1px solid var(--line); border-radius: 6px; font: .8125rem/1.5 ui-monospace, Consolas, monospace; }
+.output p { display: grid; grid-template-columns: auto 1fr; gap: .9rem; margin: 0; max-width: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+.output p > :only-child { grid-column: 1 / -1; }
+.output time { color: var(--dim); }
+.output .good span { color: var(--good); } .output .warn span { color: var(--accent); } .output .bad span { color: var(--bad); font-weight: 600; }
+.output .head span { font-weight: 700; }
+.live .row.under { margin: .6rem 0 0; }
+.logs pre { max-height: 22rem; overflow: auto; margin: 0; letter-spacing: 0; font-size: .8125rem; line-height: 1.45; overflow-wrap: anywhere; }
 .containers .buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem; padding-top: .4rem; }
 .containers .buttons button { font-size: .9rem; }
 .logs { grid-column: 1 / -1; display: grid; gap: .5rem; justify-items: start; min-width: 0; padding-top: .5rem; }

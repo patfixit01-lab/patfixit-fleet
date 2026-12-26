@@ -26,7 +26,7 @@ One command center for all your self-hosted servers, in the browser on a compute
 
 ## Step 1: Prepare a server
 
-You need a machine or VM with **Ubuntu Server 24.04 or 26.04**, 2 CPU cores, 2 GB memory and 10 GB free disk. It should always be on, and must not get its power from a PoE switch that you want to manage with Fleet later. You don't need Docker or PatFixIt on it.
+You need a machine or VM with **Ubuntu Server 22.04, 24.04 or 26.04**, 2 CPU cores, 2 GB memory and 10 GB free disk. It should always be on, and must not get its power from a PoE switch that you want to manage with Fleet later. You don't need Docker or PatFixIt on it.
 
 Give it a fixed address in your router. Fleet and its certificate belong to that address.
 

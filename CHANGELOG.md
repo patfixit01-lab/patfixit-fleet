@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased: 0.3.1
+
+### Added
+- Ubuntu 22.04 is supported and tested. An existing installation is never refused an update because of its system.
+
+### Changed
+- Actions start at once and use the open connection. Restarting a container took 1.0 s on a test server and now takes 0.13 s.
+- The page loads 79 KB instead of 258 KB, and the browser keeps it.
+- Output of actions: errors and warnings stand out and are counted, with the time it took and a button to copy it.
+
 ## Unreleased: 0.3.0
 
 ### Added

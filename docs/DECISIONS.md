@@ -26,6 +26,7 @@ Decided on 25 December 2026. They answer the open questions in [IMPLEMENTATION_R
 | 20 | Control is chosen for each server when it joins. "Look only" stays possible |
 | 21 | Asking and approving are one step on the page, with a new one-time code for risky actions. A second person is not needed |
 | 22 | Fleet serves several customers of one MSP: servers are grouped by customer. Rights for each customer come later |
+| 23 | **Adds to 17.** Ubuntu 22.04 is supported as well, as long as it gets security updates. An update is never refused because of the system |
 
 ## Open
 

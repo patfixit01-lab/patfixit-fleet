@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api, ApiError, type Token } from "./api";
+import { api, type Token } from "./api";
+import { useFreshCode } from "./fresh";
 import { Field, Form, message, Notice, useLoad, when } from "./ui";
 
 export function Tokens() {
@@ -7,17 +8,13 @@ export function Tokens() {
   const [name, setName] = useState("");
   const [scope, setScope] = useState("read");
   const [days, setDays] = useState("90");
-  const [needed, setNeeded] = useState(false);
-  const [code, setCode] = useState("");
+  const { field, guard } = useFreshCode();
   const [fresh, setFresh] = useState("");
   const [bad, setBad] = useState("");
-  const make = async () => {
-    if (needed) { await api("POST", "/auth/fresh-code", { code }); setNeeded(false); setCode(""); }
-    try {
-      const r = await api<{ token: string }>("POST", "/tokens", { name, scope, days: Number(days) });
-      setFresh(r.token); setName(""); await reload();
-    } catch (e) { if (e instanceof ApiError && e.code === "code_needed") setNeeded(true); else throw e; }
-  };
+  const make = () => guard(async () => {
+    const r = await api<{ token: string }>("POST", "/tokens", { name, scope, days: Number(days) });
+    setFresh(r.token); setName(""); await reload();
+  });
   const end = async (id: number) => { try { await api("DELETE", `/tokens/${id}`); setBad(""); } catch (e) { setBad(message(e)); } await reload(); };
   return (
     <>
@@ -47,8 +44,7 @@ export function Tokens() {
           </select>
           <small>Stopping, installing, updating, restarting a server and switching it off always need a person.</small></label>
         <Field label="Days until it ends" type="number" min={1} max={365} value={days} onChange={(e) => setDays(e.target.value)} required />
-        {needed && <Field label="New code from your authenticator app" value={code} onChange={(e) => setCode(e.target.value)}
-          inputMode="numeric" autoComplete="one-time-code" required />}
+        {field}
       </Form>
     </>
   );

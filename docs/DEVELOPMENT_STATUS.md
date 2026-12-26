@@ -1,6 +1,6 @@
 # Development status
 
-Last change: 26 December 2026, version 0.3, branch `feat/f3-control`, pull request 14.
+Last change: 26 December 2026, version 0.3.1.
 
 ## What works
 
@@ -23,7 +23,7 @@ Last change: 26 December 2026, version 0.3, branch `feat/f3-control`, pull reque
 |---|---|
 | Backend tests on a real PostgreSQL, 148 of them | Login, roles, joining, hostile and strange input, a dead server, a changed host key, lost connections, tokens, alerts, upgrade and downgrade of the database |
 | Linting, types, shell check, known flaws in packages | Each push |
-| Installation on fresh Ubuntu 24.04 and 26.04 machines | Install, update, backup, restore, uninstall |
+| Installation on fresh Ubuntu 22.04, 24.04 and 26.04 machines | Install, update, backup, restore, uninstall |
 | Chrome on those machines, desktop and phone size | Join a server, install an app with the real `patfixit.sh`, logs, restart, stop, start, check-up, remove, command center |
 
 ## Not tested

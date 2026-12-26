@@ -22,6 +22,7 @@ HOST_EVERY, CONTAINERS_EVERY, METRIC_EVERY = 10, 30, 60
 OFFLINE_AFTER = timedelta(seconds=45)
 MAX_ANSWER = 1024 * 1024
 ACCOUNT = "patfixit-fleet"
+live: dict[int, tuple["Target", asyncssh.SSHClientConnection]] = {}  # open connections, shared with the actions
 look_again: set[int] = set()  # servers where an action just ended: read their containers right away
 logging.getLogger("asyncssh").setLevel(logging.ERROR)
 
@@ -142,6 +143,7 @@ async def watch(t: Target) -> None:
             try:
                 if connection is None:
                     connection = await connect(t)
+                    live[t.id] = (t, connection)
                 report = parse(HostReport, await ask(connection, "host", 15))
                 now = time.monotonic()
                 data = summary(report, old, now - old_at)
@@ -162,6 +164,7 @@ async def watch(t: Target) -> None:
                 return
             except Trouble as e:
                 failures += 1
+                live.pop(t.id, None)
                 if connection:
                     connection.abort()
                     connection = None
@@ -181,6 +184,8 @@ async def watch(t: Target) -> None:
                     break
     finally:
         if connection:
+            if live.get(t.id, (None, None))[1] is connection:
+                del live[t.id]
             connection.abort()
 
 

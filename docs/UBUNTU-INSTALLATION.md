@@ -1,4 +1,4 @@
-# Installing on Ubuntu Server 24.04 or 26.04
+# Installing on Ubuntu Server 22.04, 24.04 or 26.04
 
 The [README](../README.md) has the short way. This page has the details.
 
