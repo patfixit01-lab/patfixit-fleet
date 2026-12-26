@@ -154,9 +154,9 @@ Run them in `~/patfixit-fleet`:
 | `sudo ./install.sh status` | Is it running, certificate, last backup, audit log check |
 | `sudo ./install.sh logs` | Last messages of the server |
 | `sudo ./install.sh backup` | Back up the database |
-| `sudo ./install.sh restore FILE` | Put a backup back. Backs up the current state first |
+| `sudo ./install.sh restore FILE` | Put a backup back, also one from an older version. Backs up the current state first |
 | `sudo ./install.sh reset-user NAME` | New password when someone is locked out |
-| `git pull && sudo ./install.sh install` | Update. Makes a backup first |
+| `git pull && sudo ./install.sh install` | Update. Makes a backup first, and goes back by itself when it fails |
 | `sudo ./install.sh uninstall` | Remove Fleet, **keep** the data |
 
 **Copy backups to another machine,** and keep `/opt/patfixit-fleet/secrets/master_key` in a different place. Without that key, a restored Fleet can't read the one-time code setups.
@@ -165,6 +165,7 @@ Run them in `~/patfixit-fleet`:
 
 | You see | Do this |
 |---|---|
+| "This server doesn't have Fleet's address any more" | The router gave it another one. Give it the old one back, and fix it there |
 | "Port 7777 is in use already" | The message names the program. Stop it, or use another machine |
 | The page doesn't open | Same network or VPN? Then `sudo ./install.sh status` |
 | Certificate warning | Step 3 is missing on this device, or the server got a new address |

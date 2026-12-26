@@ -58,13 +58,20 @@ sudo ./install.sh install
 
 Versions 0.3 and 0.4 have the same database, and servers connected with 0.4 also work with 0.3.
 
-**To go back:** `git log --oneline` shows the versions. Check out the old one, run `install` again, and restore the backup that the update made, because an old version may not understand a newer database:
+The update builds the new version while Fleet goes on, stops Fleet, keeps a copy of its database, and starts the new version. **If anything fails, the version from before runs again with its data,** certificates and settings. Then it stops with an error, and `/var/log/patfixit-fleet.log` says why.
+
+It refuses to start when the server lost the address that Fleet uses. Nothing is changed then.
+
+**To go back to an older version later,** use it together with a backup from its time, because an old version doesn't understand a newer database. Everything after that backup is lost:
 
 ```bash
+git log --oneline
 git checkout OLD-COMMIT
-sudo ./install.sh install
-sudo ./install.sh restore /opt/patfixit-fleet/backups/FILE.dump
+git checkout main -- install.sh
+sudo ./install.sh install --restore /opt/patfixit-fleet/backups/FILE.dump
 ```
+
+The second `checkout` takes the installer of today, because older ones don't know `--restore`.
 
 ## Backup and restore
 
@@ -74,7 +81,8 @@ sudo ./install.sh restore /opt/patfixit-fleet/backups/FILE.dump
 ```
 
 - A backup holds accounts, settings and the audit log. It is checked after it is made.
-- Before a restore, the checksum and the key are checked and the current state is backed up. If the restore fails, nothing is changed.
+- Before a restore, the checksum and the key are checked, the backup is read into a database of its own and brought up to this version, and the current state is backed up. Fleet stops only after that. If the restore fails, the state from before runs again.
+- A backup from an older version works. One from a newer version is refused.
 - There is no schedule yet. For a nightly backup, add this with `sudo crontab -e`:
 
 ```text
