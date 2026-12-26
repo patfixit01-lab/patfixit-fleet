@@ -17,7 +17,7 @@ export interface System {
   failed_services: string[] | null; temperature: number | null; rx: number | null; tx: number | null;
 }
 export interface Host {
-  id: number; name: string; address: string; status: "waiting" | "active" | "blocked"; online: boolean; control: boolean; customer: string; seen_at: string | null; agent: number | null;
+  id: number; name: string; address: string; status: "waiting" | "active" | "blocked"; online: boolean; control: boolean; customer: string; seen_at: string | null; agent: number | null; platform: "linux" | "windows";
   error: string; problems: Problem[]; system: System | null; docker: string | null; containers_total: number | null;
   containers_running: number | null; fingerprint?: string; created_at?: string;
 }
@@ -29,11 +29,11 @@ export interface Service { name: string; description: string; ports: number[] }
 export interface Unit { name: string; description: string; active: string; sub: string; safe: boolean }
 /** A container, or an app outside Docker, on any server. */
 export interface Running extends Container {
-  kind: "container" | "service"; host_id: number; host: string; address: string; customer: string; control: boolean; online: boolean; agent: number;
+  kind: "container" | "service"; host_id: number; host: string; address: string; customer: string; control: boolean; online: boolean; agent: number; platform: "linux" | "windows";
 }
 export type Said = { kind: "output"; text: string; exit: number | null } | { kind: "action"; action: string; target: string; label: string };
 export interface HostDetails extends Host { containers: Container[]; services: Service[]; containers_at: string | null; history: (number | null)[][] }
-export interface Action { action: string; label: string; target: "" | "container" | "app" | "service"; code: boolean; effect: string }
+export interface Action { action: string; label: string; target: "" | "container" | "app" | "service"; code: boolean; effect: string; windows: boolean }
 export interface Operation {
   id: string; host_id: number; host: string; action: string; label: string; target: string; by: string;
   status: "queued" | "running" | "succeeded" | "failed" | "unknown"; note: string; batch: string; created_at: string; finished_at: string | null; output?: string;

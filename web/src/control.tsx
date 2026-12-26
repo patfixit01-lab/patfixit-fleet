@@ -21,8 +21,9 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
   const busy = going || !!running;
   // An action that someone else started shows up here as well.
   useEffect(() => { if (running) setShown((s) => s ?? running.id); }, [running]);
-  const can = (name: string) => (usable ? actions?.find((a) => a.action === name) : undefined);
-  const general = usable ? actions?.filter((a) => !a.target) ?? [] : [];
+  const fits = (a: Action) => host.platform !== "windows" || a.windows;
+  const can = (name: string) => (usable ? actions?.find((a) => a.action === name && fits(a)) : undefined);
+  const general = usable ? actions?.filter((a) => !a.target && fits(a)) ?? [] : [];
   const reload = recent.reload;
   const ended = useCallback(async () => { await reload(); setGoing(false); }, [reload]);
   const started = useCallback((id: string) => { setAsked(undefined); setGoing(true); setMine(id); setShown(id); void reload(); }, [reload]);
@@ -256,9 +257,9 @@ function AllServices({ host }: { host: HostDetails }) {
   );
 }
 
-export function FailedServices({ names }: { names: string[] }) {
+export function FailedServices({ names, windows }: { names: string[]; windows: boolean }) {
   const { can, ask, busy } = useContext(Context);
-  const units = names.filter((n) => n.endsWith(".service"));
+  const units = names.filter((n) => windows || n.endsWith(".service"));
   if (!can("service.restart") || !units.length) return null;
   return <section className="control" aria-label="Failed services">{units.map((n) =>
     <button key={n} disabled={busy} onClick={() => ask("service.restart", n)}>Restart {n}</button>)}</section>;

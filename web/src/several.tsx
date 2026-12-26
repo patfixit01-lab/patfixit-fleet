@@ -7,7 +7,8 @@ import { Form, Notice, useLoad } from "./ui";
 
 export const NAMES = ["apps.check", "host.diagnose", "apps.backup", "apps.update", "host.cleanup"];
 const IN_TURN = ["apps.update", "host.cleanup"];
-const usableHost = (h: Host) => h.control && h.status === "active" && h.online;
+// These actions belong to patfixit.sh, which runs on Linux only.
+const usableHost = (h: Host) => h.platform !== "windows" && h.control && h.status === "active" && h.online;
 type Answer = Operation | { host_id: number; error: string };
 
 export function byCustomer(hosts: Host[]): [string, Host[]][] {

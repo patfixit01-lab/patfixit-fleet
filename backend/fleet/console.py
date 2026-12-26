@@ -13,8 +13,9 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import audit, poller
 from .auth import ROLES, Db, Reader, client_ip, problem
-from .operations import ACTIONS, KEEP_OUTPUT, ask_once, controlled, newest, plain
+from .operations import ACTIONS, KEEP_OUTPUT, ask_once, controlled, newest, plain, suits
 from .reports import Strict, Text
+from .servers import platform_of
 
 router = APIRouter(prefix="/api/v1")
 LINES, MOST_LINES = 100, 2000
@@ -39,6 +40,11 @@ NAMED = {
     "journalctl -u": "service.logs", "patfixit deploy": "app.deploy", "patfixit update": "app.update",
     "patfixit remove": "app.remove",
 }
+WINDOWS_NAME = r"[A-Za-z0-9][A-Za-z0-9_.$ -]{0,99}"  # such as MSSQL$SQLEXPRESS
+# PowerShell doesn't care about capital letters.
+WINDOWS_FIXED = {"get-service": "service.list", "restart-computer": "host.reboot", "stop-computer": "host.poweroff"}
+WINDOWS_NAMED = {"get-service": "service.status", "start-service": "service.start", "stop-service": "service.stop",
+                 "restart-service": "service.restart"}
 HELP = [
     ("docker ps", "All containers"), ("docker stats", "CPU and memory of containers"),
     ("docker logs --tail 100 NAME", "Messages of a container"), ("docker inspect NAME", "Ports, networks and folders"),
@@ -48,6 +54,8 @@ HELP = [
     ("df -h", "Disks"), ("free -h", "Memory"), ("uptime", "Load and running time"), ("hostname", "Name of the server"),
     ("patfixit update --check", "Look for new versions of apps"), ("patfixit update NAME", "Also deploy and remove"),
     ("patfixit backup", "Back up apps"), ("patfixit diagnose", "Check-up"), ("reboot", "Also poweroff"),
+    ("Get-Service NAME", "Windows: also Start-, Stop- and Restart-Service"),
+    ("Restart-Computer", "Windows: also Stop-Computer"),
 ]
 
 
@@ -68,9 +76,9 @@ class Change:
     target: str = ""
 
 
-def read(line: str) -> View | Change:
+def read(line: str, windows: bool = False) -> View | Change:
     """What a line means, or NotOnTheList."""
-    if not re.fullmatch(r"[A-Za-z0-9@:_. -]+", line):
+    if not re.fullmatch(r"[A-Za-z0-9@:_.$ -]+" if windows else r"[A-Za-z0-9@:_. -]+", line):
         raise NotOnTheList
     words = line.split()
     if words[:1] == ["sudo"]:
@@ -89,9 +97,16 @@ def read(line: str) -> View | Change:
     name, target = FIXED.get(" ".join(words), ""), ""
     if not name and len(words) == 3 and re.fullmatch(NAME, words[2]):
         name, target = NAMED.get(" ".join(words[:2]), ""), words[2]
+    if windows:
+        rest = 1 if words and words[0].lower() in WINDOWS_NAMED else 2
+        first = " ".join(words[:rest])
+        named = WINDOWS_NAMED.get(first.lower(), "") if rest == 1 else NAMED.get(first, "")
+        name = name or (WINDOWS_FIXED.get(words[0].lower(), "") if len(words) == 1 else "")
+        if named.startswith("service.") and re.fullmatch(WINDOWS_NAME, " ".join(words[rest:])):
+            name, target = named, " ".join(words[rest:])
     if not name:
         raise NotOnTheList
-    if target and name.startswith("service.") and not target.endswith(".service"):
+    if not windows and target and name.startswith("service.") and not target.endswith(".service"):
         target += ".service"
     return View(name, target, lines) if name in VIEWS else Change(name, target)
 
@@ -121,7 +136,7 @@ def commands(c: Reader) -> list[dict[str, str]]:
 def run(host_id: int, body: Line, c: Reader, request: Request, db: Db) -> dict[str, Any]:
     h = controlled(db, host_id, c)
     try:
-        found = read(body.line)
+        found = read(body.line, platform_of(h) == "windows")
     except NotOnTheList:
         # Not what was typed: that can be a password in the wrong window.
         audit.write(db, c.name, client_ip(request), "command.run", f"{h.name}: not on the list", "refused")
@@ -129,6 +144,7 @@ def run(host_id: int, body: Line, c: Reader, request: Request, db: Db) -> dict[s
         raise problem(422, "not_on_the_list", "Fleet doesn't run this command. Open the list to see what it knows."
                       ) from None
     if isinstance(found, Change):
+        suits(h, found.action)
         a = ACTIONS[found.action]
         if ROLES.index(c.role) < ROLES.index(a.role):
             raise problem(403, "not_allowed", f"This needs the role {a.role}.")

@@ -62,3 +62,33 @@ jobs:
       - name: Logs
         if: failure()
         run: sudo tail -n 80 /var/log/patfixit-fleet.log; sudo ./install.sh logs || true
+
+  windows:
+    # Fleet runs on the Windows machine itself here, and that machine joins with the real command.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Python and PostgreSQL
+        shell: bash
+        run: |
+          py -3.12 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/Scripts/pip" install -q --require-hashes -r backend/requirements.lock
+          "$RUNNER_TEMP/venv/Scripts/pip" install -q httpx
+          powershell -Command 'Get-Service postgresql* | Set-Service -StartupType Manual -PassThru | Start-Service'
+          PGPASSWORD=root "$PGBIN/createdb" -h localhost -U postgres fleet_test
+      - name: A container, where this Windows can run one
+        shell: bash
+        continue-on-error: true
+        run: |
+          image=mcr.microsoft.com/windows/nanoserver:ltsc${{ matrix.os == 'windows-2025' && '2025' || '2022' }}
+          docker run -d --name fleet-test -e SECRET_WORD=SECRET "$image" ping -t 127.0.0.1
+      - name: Join, look, control, lose and find again, remove
+        shell: bash
+        env:
+          FLEET_DATABASE_URL: postgresql+psycopg://postgres:root@localhost/fleet_test
+        run: '"$RUNNER_TEMP/venv/Scripts/python" -u deploy/test_windows.py'

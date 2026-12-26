@@ -45,6 +45,11 @@ class Target(BaseModel):
     private_key: str
 
 
+def pace(platform: str) -> tuple[float, float]:
+    """Seconds between two looks at a server, and at its containers. Each look starts a program there."""
+    return (2 * HOST_EVERY, 2 * CONTAINERS_EVERY) if platform == "windows" else (HOST_EVERY, CONTAINERS_EVERY)
+
+
 def key_context(host_id: int) -> str:
     return f"host:{host_id}"
 
@@ -160,7 +165,7 @@ async def watch(t: Target) -> None:
                     found = parse(ContainerReport, await ask(connection, "containers", 45))
                     await run_in_threadpool(save, t.id, {"containers": found.model_dump(),
                                                          "containers_at": datetime.now(UTC)})
-                    next_containers = now + CONTAINERS_EVERY
+                    next_containers = now + pace(report.platform)[1]
             except KeyChanged as e:
                 await run_in_threadpool(block, t.id, str(e))
                 return
@@ -174,7 +179,7 @@ async def watch(t: Target) -> None:
             except Exception as e:  # never let one server end its own watch for good
                 failures += 1
                 log.error("server %s: %s", t.id, type(e).__name__)
-            pause = HOST_EVERY if not failures else min(60, HOST_EVERY * failures)
+            pause = pace(old.platform if old else "linux")[0] if not failures else min(60, HOST_EVERY * failures)
             # Early on, look twice quickly: CPU needs two reports.
             if old and next_metric == 0:
                 await asyncio.sleep(2)
