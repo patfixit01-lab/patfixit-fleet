@@ -1,0 +1,245 @@
+import { useEffect, useState } from "react";
+import { api, type Container, type Host, type HostDetails, type Me } from "./api";
+import { ago, duration, message, Notice, size, useLoad, when } from "./ui";
+
+const level = (percent: number, warn = 85, bad = 95) => (percent >= bad ? "bad" : percent >= warn ? "warn" : "");
+
+function Bar({ label, percent, text }: { label: string; percent: number | null; text?: string }) {
+  const shown = percent === null ? "Measuring" : text ?? `${Math.round(percent)}%`;
+  return (
+    <div className="bar">
+      <span>{label}</span><span>{shown}</span>
+      <progress className={level(percent ?? 0)} max={100} value={percent ?? 0} aria-label={label} />
+    </div>
+  );
+}
+
+function State({ host }: { host: Host }) {
+  const worst = host.problems[0]?.level;
+  const [tone, text] = host.status === "waiting" ? ["warn", "Waiting"] : host.status === "blocked" ? ["bad", "Blocked"]
+    : host.online ? (worst === "critical" ? ["bad", "Problem"] : worst === "warning" ? ["warn", "Warning"] : ["good", "Online"])
+    : host.seen_at || host.error ? ["bad", "Offline"] : ["", "Connecting"];
+  return <span className={`state ${tone}`}>{text}</span>;
+}
+
+export function HostGrid({ hosts }: { hosts: Host[] }) {
+  return (
+    <div className="hosts">
+      {hosts.map((h) => (
+        <a key={h.id} className={`host ${h.online ? "" : "old"}`} href={`#servers/${h.id}`}>
+          <span className="row"><strong>{h.name}</strong><State host={h} /></span>
+          <small>{h.address}{h.system && `, ${h.system.model || h.system.os}`}</small>
+          {h.system ? (
+            <>
+              <Bar label="CPU" percent={h.system.cpu} />
+              <Bar label="Memory" percent={h.system.memory} />
+              <Bar label="Disk" percent={h.system.disk} />
+              <small>
+                {!h.online && h.seen_at ? `Last seen ${ago(h.seen_at)}` : [`Up ${duration(h.system.uptime)}`,
+                  h.system.temperature !== null && `${Math.round(h.system.temperature)} °C`,
+                  h.containers_total !== null && h.docker === "ok" && `${h.containers_running} of ${h.containers_total} containers`,
+                ].filter(Boolean).join(", ")}
+              </small>
+            </>
+          ) : <small>{h.error || "First check is running"}</small>}
+        </a>
+      ))}
+    </div>
+  );
+}
+
+export function ServersPage({ me, detail }: { me: Me; detail: string }) {
+  if (detail === "add" && me.role === "admin") return <AddServer />;
+  if (/^\d+$/.test(detail)) return <Details id={Number(detail)} admin={me.role === "admin"} />;
+  return <List admin={me.role === "admin"} />;
+}
+
+function List({ admin }: { admin: boolean }) {
+  const { data, error, reload } = useLoad<Host[]>("/hosts", 5);
+  const connected = data?.filter((h) => h.status !== "waiting") ?? [];
+  return (
+    <>
+      <div className="row head"><h1>Servers</h1>{admin && <a className="button primary" href="#servers/add">Add server</a>}</div>
+      <Notice>{error}</Notice>
+      <WaitingHosts hosts={data?.filter((h) => h.status === "waiting") ?? []} reload={reload} />
+      {connected.length > 0 ? <HostGrid hosts={connected} /> : data && <p>No server is connected yet.</p>}
+    </>
+  );
+}
+
+function WaitingHosts({ hosts, reload }: { hosts: Host[]; reload: () => Promise<void> }) {
+  const [bad, setBad] = useState("");
+  const act = async (method: string, path: string) => {
+    try { await api(method, path); setBad(""); } catch (e) { setBad(message(e)); }
+    await reload();
+  };
+  if (!hosts.length) return <Notice>{bad}</Notice>;
+  return (
+    <section className="waiting">
+      <h2>Waiting for approval</h2>
+      <Notice>{bad}</Notice>
+      <ul className="list">
+        {hosts.map((h) => (
+          <li key={h.id}>
+            <div className="grow"><strong>{h.name}</strong><small>{h.address}, asked {h.created_at && when(h.created_at)}</small>
+              <small className="code">{h.fingerprint}</small></div>
+            <button className="primary" onClick={() => act("POST", `/hosts/${h.id}/approve`)}>Approve</button>
+            <button onClick={() => act("DELETE", `/hosts/${h.id}`)}>Refuse</button>
+          </li>
+        ))}
+      </ul>
+      <p className="dim">The fingerprint should be the same as the one that the command showed on the server.</p>
+    </section>
+  );
+}
+
+function Copy({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  return <button onClick={async () => { try { await navigator.clipboard.writeText(text); setDone(true); } catch { setDone(false); } }}>
+    {done ? "Copied" : "Copy"}</button>;
+}
+
+function AddServer() {
+  const [join, setJoin] = useState<{ code: string; command: string; expires_at: string }>();
+  const [bad, setBad] = useState("");
+  const { data, reload } = useLoad<Host[]>("/hosts", 3);
+  const [known, setKnown] = useState<number[]>();
+  const make = async () => { try { setJoin(await api("POST", "/hosts/join-code")); setBad(""); } catch (e) { setBad(message(e)); } };
+  useEffect(() => { if (data && !known) setKnown(data.filter((h) => h.status !== "waiting").map((h) => h.id)); }, [data, known]);
+  const waiting = data?.filter((h) => h.status === "waiting") ?? [];
+  const fresh = data?.filter((h) => h.status !== "waiting" && known && !known.includes(h.id)) ?? [];
+  return (
+    <>
+      <a href="#servers">All servers</a>
+      <h1>Add server</h1>
+      <Notice>{bad}</Notice>
+      {!join ? (
+        <>
+          <p>Fleet gets read access to load, memory, disk, services and containers of that server. It can't change anything there.</p>
+          <p>The server needs Linux, SSH and Python 3.9 or later, on the same network or VPN as Fleet.</p>
+          <button className="primary" onClick={make}>Make a join code</button>
+        </>
+      ) : (
+        <ol className="steps">
+          <li><h2>Run this on the server</h2><pre>{join.command}</pre><Copy text={join.command} /></li>
+          <li><h2>Type this code when it asks</h2><p className="bigcode">{join.code}</p>
+            <p className="dim">It works once, until {new Date(join.expires_at).toLocaleTimeString(undefined, { timeStyle: "short" })}.
+              <button className="link inline" onClick={make}>Make a new code</button></p></li>
+          <li><h2>Approve it here</h2>
+            {waiting.length ? <WaitingHosts hosts={waiting} reload={reload} /> : !fresh.length && <p role="status">Waiting for the server.</p>}
+            {fresh.length > 0 && <HostGrid hosts={fresh} />}
+          </li>
+        </ol>
+      )}
+    </>
+  );
+}
+
+function Details({ id, admin }: { id: number; admin: boolean }) {
+  const { data: h, error } = useLoad<HostDetails>(`/hosts/${id}`, 5);
+  const [ask, setAsk] = useState(false);
+  const [bad, setBad] = useState("");
+  const [search, setSearch] = useState("");
+  if (!h) return <><a href="#servers">All servers</a><Notice>{error}</Notice></>;
+  const s = h.system;
+  const remove = async () => {
+    try { await api("DELETE", `/hosts/${id}`); location.hash = "servers"; } catch (e) { setBad(message(e)); }
+  };
+  const containers = h.containers.filter((c) => `${c.name} ${c.image} ${c.project}`.toLowerCase().includes(search.toLowerCase()))
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  return (
+    <>
+      <a href="#servers">All servers</a>
+      <div className="row head"><h1>{h.name}</h1><State host={h} /></div>
+      <Notice>{error || bad}</Notice>
+      {h.problems.length > 0 && <ul className="log">{h.problems.map((p) =>
+        <li key={p.text} className={`problem single ${p.level}`}><span>{p.text}</span></li>)}</ul>}
+      {h.status === "blocked" && <p>If you installed this server again, that is normal: connect it again with "Add server". If you
+        didn't, someone else may be answering at this address.</p>}
+      {!h.online && h.seen_at && <p className="dim">These are old numbers, from {when(h.seen_at)}.</p>}
+      {s && (
+        <>
+          <div className="columns">
+            <section>
+              <Bar label="CPU" percent={s.cpu} />
+              <Bar label="Memory" percent={s.memory} text={`${size(s.memory_used)} of ${size(s.memory_total)}`} />
+              {s.swap_total > 0 && <Bar label="Swap" percent={(100 * s.swap_used) / s.swap_total} text={`${size(s.swap_used)} of ${size(s.swap_total)}`} />}
+              {s.disks.map((d) => <Bar key={d.mount} label={`Disk ${d.mount}`} percent={d.percent} text={`${size(d.free)} free`} />)}
+            </section>
+            <dl>
+              <dt>Address</dt><dd>{h.address}</dd>
+              <dt>System</dt><dd>{s.os}{s.model && `, ${s.model}`}</dd>
+              <dt>Kernel</dt><dd>{s.kernel}, {s.arch}</dd>
+              <dt>Up</dt><dd>{duration(s.uptime)}</dd>
+              <dt>Load</dt><dd>{s.load} on {s.cores} {s.cores === 1 ? "core" : "cores"}</dd>
+              {s.temperature !== null && <><dt>Temperature</dt><dd>{Math.round(s.temperature)} °C</dd></>}
+              {s.rx !== null && s.tx !== null && <><dt>Network</dt><dd>{size(s.rx)}/s in, {size(s.tx)}/s out</dd></>}
+            </dl>
+          </div>
+          <h2>Last 24 hours</h2>
+          <History rows={h.history} />
+        </>
+      )}
+      <h2>Containers</h2>
+      {h.docker === "ok" && h.containers.length > 0 ? (
+        <>
+          {h.containers.length > 8 && <input type="search" aria-label="Search containers" placeholder="Search" value={search}
+            onChange={(e) => setSearch(e.target.value)} />}
+          <ul className="containers">{containers.map((c) => <ContainerRow key={c.name} c={c} />)}</ul>
+          {h.containers_at && <p className="dim">Checked {when(h.containers_at)}, every 30 seconds while the server is online.</p>}
+        </>
+      ) : <p>{h.docker === "ok" ? "Docker runs, without any container." : h.docker === "missing" ? "Docker isn't installed on this server."
+        : h.docker ? "Docker is installed but doesn't answer." : "Not checked yet."}</p>}
+      {admin && (
+        <>
+          <h2>Disconnect</h2>
+          <p>Fleet forgets this server and its history. Then remove Fleet's access there:</p>
+          <pre>sudo /usr/local/lib/patfixit-fleet/remove</pre>
+          {ask ? <button className="danger" onClick={remove}>Really remove {h.name}</button> : <button onClick={() => setAsk(true)}>Remove from Fleet</button>}
+        </>
+      )}
+    </>
+  );
+}
+
+const rank = (c: Container) => (c.health === "unhealthy" || c.state === "restarting" ? 0 : c.state !== "running" ? 1 : 2);
+
+function ContainerRow({ c }: { c: Container }) {
+  const tone = rank(c) === 0 ? "bad" : c.state !== "running" ? "" : "good";
+  const text = c.health === "unhealthy" ? "Unhealthy" : c.state === "running" ? (c.health === "healthy" ? "Healthy" : "Running")
+    : c.state === "exited" ? `Stopped${c.exit_code ? `, error ${c.exit_code}` : ""}` : c.state;
+  return (
+    <li>
+      <div className="grow"><strong>{c.name}</strong><small>{c.image}</small></div>
+      <span className={`state ${tone}`}>{text}</span>
+      <small className="numbers">{c.cpu !== null && `${c.cpu.toFixed(1)}% CPU`}{c.memory !== null && `, ${size(c.memory)}`}
+        {c.restarts > 0 && `, ${c.restarts} restarts`}</small>
+      {c.ports && <small className="ports">{c.ports}</small>}
+    </li>
+  );
+}
+
+function History({ rows }: { rows: (number | null)[][] }) {
+  if (rows.length < 3) return <p>The chart starts after a few minutes.</p>;
+  const end = Date.now() / 1000, start = Math.max(end - 86400, rows[0]![0]!), w = 800, hgt = 160;
+  const x = (t: number) => ((t - start) / (end - start || 1)) * w;
+  // A gap of more than 3 minutes means that nobody was looking. The line stops there.
+  const line = (column: number) => rows.map((r, i) => {
+    const v = r[column];
+    if (v == null) return "";
+    const joined = i > 0 && rows[i - 1]![column] != null && r[0]! - rows[i - 1]![0]! < 180;
+    return `${joined ? "L" : "M"}${x(r[0]!).toFixed(1)} ${(hgt - (v / 100) * hgt).toFixed(1)}`;
+  }).join("");
+  const last = rows[rows.length - 1]!;
+  return (
+    <figure className="chart">
+      <svg viewBox={`0 0 ${w} ${hgt}`} preserveAspectRatio="none" role="img"
+        aria-label={`CPU now ${last[1] ?? "unknown"}%, memory now ${last[2] ?? "unknown"}%`}>
+        {[0, 50, 100].map((v) => <line key={v} x1="0" x2={w} y1={hgt - (v / 100) * hgt} y2={hgt - (v / 100) * hgt} />)}
+        <path className="memory" d={line(2)} /><path className="cpu" d={line(1)} />
+      </svg>
+      <figcaption><span>{new Date(start * 1000).toLocaleTimeString(undefined, { timeStyle: "short" })}</span>
+        <span><i className="cpu" />CPU <i className="memory" />Memory, 0 to 100%</span><span>Now</span></figcaption>
+    </figure>
+  );
+}

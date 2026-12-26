@@ -1,0 +1,9 @@
+*
+!backend/fleet
+!backend/migrations
+!backend/alembic.ini
+!backend/requirements.lock
+!web
+web/node_modules
+web/dist
+**/__pycache__
