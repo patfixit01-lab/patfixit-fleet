@@ -11,7 +11,7 @@ Plans, not promises. Each phase is one or more small pull requests and **ends wi
 | Test the Console on a real machine, then merge #23, #24, #25 | S | The SAFE rules move from there |
 | Console phase 2: SSH host keys and logins | M | Same rules as Fleet's host access |
 | First tagged release | S | Fleet has to depend on a version |
-| Console phase 3: `--json`, root-owned install path, read-only mode | M | **F3 can't start without it.** F1 and F2 can |
+| Console phase 3: `--json`, root-owned install path, read-only mode | M | F3 no longer waits for it, see decision 18 |
 
 ## Fleet
 
@@ -20,9 +20,9 @@ Plans, not promises. Each phase is one or more small pull requests and **ends wi
 | **F0** | These documents | - | - |
 | **F1 Base** (built, version 0.1) | Repository, CI, dev container, `install.sh`, HTTPS on port 7777, sign-up with approval, one-time codes, audit log, empty dashboard | L | Login mistakes |
 | **F2a Read** (built, version 0.2) | Host gate (read key), joining with one approval. Live hosts, containers and apps, on a phone too | L | Hostile input to the gate |
-| **F2b Alerts** | Default alerts, Telegram and ntfy | M | Too many alerts, so that nobody reads them |
-| **F2c API** | API tokens and a read-only MCP server | M | A leaked token |
-| **F3 Act** | Backup details. Plans, approvals and the operate key: backup, update, deploy, logs and `diagnose` after a failure | L | Lost connections |
+| **F2b Alerts** (built, version 0.3) | Default alerts, Telegram and ntfy | M | Too many alerts, so that nobody reads them |
+| **F2c API** (tokens built, version 0.3. MCP is open) | API tokens and a read-only MCP server | M | A leaked token |
+| **F3 Act** (built, version 0.3, without backup details) | Backup details. Plans, approvals and the operate key: backup, update, deploy, logs and `diagnose` after a failure | L | Lost connections |
 | **F4 Power** | Reboot, power off, SAFE TO UNPLUG, maintenance mode | L | **A wrong SAFE.** Needs real hardware |
 | **F5 Look around** | Proxmox, Uptime Kuma, Beszel, Nginx Proxy Manager, Cloudflare: read-only | M | Changes in their interfaces |
 | **F6 Decide** | Terminal: is Termix enough? | S | - |

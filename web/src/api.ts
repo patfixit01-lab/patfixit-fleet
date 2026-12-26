@@ -17,7 +17,7 @@ export interface System {
   failed_services: string[] | null; temperature: number | null; rx: number | null; tx: number | null;
 }
 export interface Host {
-  id: number; name: string; address: string; status: "waiting" | "active" | "blocked"; online: boolean; control: boolean; seen_at: string | null;
+  id: number; name: string; address: string; status: "waiting" | "active" | "blocked"; online: boolean; control: boolean; customer: string; seen_at: string | null;
   error: string; problems: Problem[]; system: System | null; docker: string | null; containers_total: number | null;
   containers_running: number | null; fingerprint?: string; created_at?: string;
 }
@@ -29,7 +29,7 @@ export interface HostDetails extends Host { containers: Container[]; containers_
 export interface Action { action: string; label: string; target: "" | "container" | "app" | "service"; code: boolean; effect: string }
 export interface Operation {
   id: string; host_id: number; host: string; action: string; label: string; target: string; by: string;
-  status: "queued" | "running" | "succeeded" | "failed" | "unknown"; note: string; created_at: string; finished_at: string | null; output?: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "unknown"; note: string; batch: string; created_at: string; finished_at: string | null; output?: string;
 }
 export interface AppList { engine: string; apps: { name: string; category: string; description: string; deployed: boolean; port: number | null }[] }
 export interface Token { id: number; name: string; scope: "read" | "control"; by: string; created_at: string; expires_at: string; used_at: string | null }

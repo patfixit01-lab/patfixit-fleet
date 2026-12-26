@@ -1,0 +1,192 @@
+"""Tells you about problems by Telegram and ntfy: once when a problem stays, and once when it is over."""
+import asyncio
+import base64
+import json
+import logging
+import re
+import urllib.error
+import urllib.request
+from datetime import timedelta
+from typing import Any
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import audit
+from .auth import Admin, Db, client_ip, now, problem
+from .db import get_engine
+from .models import Alert, Host, Setting
+from .security import decrypt, encrypt
+from .servers import problems, show
+
+log = logging.getLogger("fleet.alerts")
+router = APIRouter(prefix="/api/v1")
+EVERY, STAYS = 30, timedelta(minutes=2)  # shorter problems, such as a restart, are not worth a message
+CONTEXT = "alerts"
+
+
+class Channels(BaseModel):
+    telegram_token: str = ""
+    telegram_chat: str = ""
+    ntfy_url: str = ""
+    ntfy_token: str = ""
+
+
+class ChannelsChange(BaseModel):
+    """What is missing stays as it is. An empty text removes it."""
+    telegram_token: str | None = Field(default=None, max_length=100)
+    telegram_chat: str | None = Field(default=None, max_length=40)
+    ntfy_url: str | None = Field(default=None, max_length=300)
+    ntfy_token: str | None = Field(default=None, max_length=200)
+
+
+def load(db: Session) -> Channels:
+    row = db.get(Setting, "alerts")
+    return Channels.model_validate_json(decrypt(base64.b64decode(row.value), CONTEXT)) if row else Channels()
+
+
+# ----------------------------------------------------------------------- Sending
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_: Any) -> None:
+        return None
+
+
+def post(url: str, data: bytes, headers: dict[str, str]) -> None:
+    request = urllib.request.Request(url, data, headers, method="POST")  # noqa: S310  (only http and https, see change)
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=10) as r:
+        r.read(1000)
+
+
+def send(c: Channels, title: str, text: str, urgent: bool) -> list[str]:
+    """Tries every channel. Returns what went wrong, without any secret in it."""
+    bad = []
+    ways = {}
+    if c.telegram_token and c.telegram_chat:
+        body = json.dumps({"chat_id": c.telegram_chat, "text": f"{title}\n{text}"[:4000]}).encode()
+        ways["Telegram"] = (f"https://api.telegram.org/bot{c.telegram_token}/sendMessage", body,
+                            {"Content-Type": "application/json"})
+    if c.ntfy_url:
+        headers = {"Title": title.encode("ascii", "replace").decode(), "Priority": "high" if urgent else "default"}
+        if c.ntfy_token:
+            headers["Authorization"] = f"Bearer {c.ntfy_token}"
+        ways["ntfy"] = (c.ntfy_url, text[:4000].encode(), headers)
+    for name, (url, data, headers) in ways.items():
+        try:
+            post(url, data, headers)
+        except urllib.error.HTTPError as e:
+            bad.append(f"{name} answered with error {e.code}")
+        except (OSError, ValueError) as e:
+            bad.append(f"{name} can't be reached ({type(e).__name__})")
+    return bad
+
+
+# ---------------------------------------------------------------------- Watching
+def check() -> tuple[Channels, list[tuple[str, str, bool, list[tuple[int, str]]]]]:
+    """Compares the problems of now with the known ones. Returns the messages to send."""
+    messages = []
+    with Session(get_engine()) as db:
+        channels, at = load(db), now()
+        known: dict[int, dict[str, Alert]] = {}
+        for one in db.scalars(select(Alert)):
+            known.setdefault(one.host_id, {})[one.key] = one
+        for h in db.scalars(select(Host).where(Host.status != "waiting")):
+            found = {p["key"]: p for p in problems(h, show(h, False)["online"]) if p["level"] != "info"}
+            old = known.get(h.id, {})
+            # Offline hides everything else. Those problems are not over, nobody can see them now.
+            hidden = "offline" in found or "blocked" in found
+            begun, over = [], []
+            for key, p in found.items():
+                a = old.get(key)
+                if not a:
+                    db.add(Alert(host_id=h.id, key=key, level=p["level"], text=p["text"], since=at))
+                    continue
+                a.text, a.level = p["text"], p["level"]
+                if a.sent_at is None and at - a.since >= STAYS:
+                    begun.append(a)
+            for key, gone in old.items():
+                if key not in found and not hidden:
+                    if gone.sent_at is not None:
+                        over.append(gone.text)
+                    db.delete(gone)
+            name = f"{h.name} ({h.customer})" if h.customer else h.name
+            if begun:
+                messages.append((f"Problem: {name}", "\n".join(a.text for a in begun),
+                                 any(a.level == "critical" for a in begun), [(h.id, a.key) for a in begun]))
+            if over:
+                messages.append((f"OK again: {name}", "\n".join(f"Over: {t}" for t in over), False, []))
+        db.commit()
+    return channels, messages
+
+
+def mark_sent(keys: list[tuple[int, str]]) -> None:
+    with Session(get_engine()) as db:
+        for key in keys:
+            a = db.get(Alert, key)
+            if a:
+                a.sent_at = now()
+        db.commit()
+
+
+def once() -> None:
+    channels, messages = check()
+    if not (channels.ntfy_url or (channels.telegram_token and channels.telegram_chat)):
+        return
+    for title, text, urgent, keys in messages:
+        bad = send(channels, title, text, urgent)
+        for b in bad:
+            log.warning("alert not sent: %s", b)
+        count = bool(channels.ntfy_url) + bool(channels.telegram_token and channels.telegram_chat)
+        if len(bad) < count:  # otherwise it is tried again next time
+            mark_sent(keys)
+
+
+async def supervise() -> None:
+    while True:
+        await asyncio.sleep(EVERY)
+        try:
+            await run_in_threadpool(once)
+        except Exception as e:
+            log.error("checking for alerts failed: %s", type(e).__name__)
+
+
+# --------------------------------------------------------------------------- API
+@router.get("/alert-channels")
+def channels(s: Admin, db: Db) -> dict[str, Any]:
+    c = load(db)
+    return {"telegram": bool(c.telegram_token), "telegram_chat": c.telegram_chat, "ntfy_url": c.ntfy_url,
+            "ntfy_token": bool(c.ntfy_token)}
+
+
+@router.patch("/alert-channels")
+def change(body: ChannelsChange, s: Admin, request: Request, db: Db) -> dict[str, Any]:
+    c = load(db).model_copy(update={k: v.strip() for k, v in body.model_dump(exclude_none=True).items()})
+    if c.telegram_token and not re.fullmatch(r"\d{5,20}:[A-Za-z0-9_-]{30,60}", c.telegram_token):
+        raise problem(422, "bad_token", "This is not a Telegram bot token. It looks like 123456:ABC...")
+    if c.telegram_chat and not re.fullmatch(r"-?\d{1,20}|@[A-Za-z0-9_]{5,32}", c.telegram_chat):
+        raise problem(422, "bad_chat", "The chat is a number, or a channel name with @.")
+    if c.ntfy_url:
+        u = urlsplit(c.ntfy_url)
+        good = u.scheme in ("http", "https") and u.hostname and not u.username and len(u.path) > 1
+        if not good or not re.fullmatch(r"[\x21-\x7e]+", c.ntfy_url):
+            raise problem(422, "bad_url", "Use the full address with the topic, such as https://ntfy.sh/my-topic")
+    if c.ntfy_token and not re.fullmatch(r"[\x21-\x7e]+", c.ntfy_token):
+        raise problem(422, "bad_token", "The ntfy token has characters that can't be right.")
+    db.merge(Setting(key="alerts", value=base64.b64encode(encrypt(c.model_dump_json(), CONTEXT)).decode()))
+    audit.write(db, s.user.username, client_ip(request), "alerts.change")
+    db.commit()
+    return channels(s, db)
+
+
+@router.post("/alert-channels/test", status_code=204)
+def test(s: Admin, db: Db) -> None:
+    c = load(db)
+    if not (c.ntfy_url or (c.telegram_token and c.telegram_chat)):
+        raise problem(409, "no_channel", "Set up Telegram or ntfy first.")
+    db.rollback()
+    bad = send(c, "PatFixIt Fleet", "This is a test. Alerts arrive here.", False)
+    if bad:
+        raise problem(502, "not_sent", ". ".join(bad) + ".")

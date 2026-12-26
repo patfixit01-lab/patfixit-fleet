@@ -48,7 +48,7 @@ def clean():
     with get_engine().begin() as c:
         c.execute(text("ALTER TABLE audit_log DISABLE TRIGGER USER"))
         c.execute(text("TRUNCATE users, recovery_codes, sessions, attempts, settings, audit_log, hosts, "
-                       "host_metrics, join_codes, operations, api_tokens RESTART IDENTITY"))
+                       "host_metrics, join_codes, operations, api_tokens, alerts RESTART IDENTITY"))
         c.execute(text("ALTER TABLE audit_log ENABLE TRIGGER USER"))
 
 

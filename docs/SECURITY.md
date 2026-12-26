@@ -46,7 +46,7 @@ Fleet can change every machine it manages. The design assumes that one part will
 
 ## Host access
 
-- Two SSH keys for each host, read and operate, each tied to the gate. Neither gives a shell.
+- One SSH key for each host, tied to the gate. It gives no shell. (Planned were two. Both would be stored in the same place, so the second adds nothing.)
 - The gate's program, its settings and the script it runs belong to root and are not writable by others. `sudo` allows that one program only.
 - The gate keeps its own local log, so an attacker in the core can't erase what happened on the host.
 - One lock for each host. Two operations never run at once.

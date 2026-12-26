@@ -44,6 +44,11 @@ class Join(BaseModel):
     control: bool = False
 
 
+class HostChange(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    customer: str | None = Field(default=None, max_length=60)
+
+
 class NewCode(BaseModel):
     control: bool = False
 
@@ -136,39 +141,42 @@ def count_waiting(db: Session) -> int:
 
 
 def problems(h: Host, online: bool) -> list[dict[str, str]]:
-    """What needs a look, worst first."""
+    """What needs a look, worst first. The key stays the same while numbers in the text change."""
     if h.status == "blocked":
-        return [{"level": "critical", "text": h.error}]
+        return [{"level": "critical", "text": h.error, "key": "blocked"}]
     if h.status != "active":
         return []
     if not online:
-        return [{"level": "critical", "text": f"Offline. {h.error}".strip()}] if h.seen_at or h.error else []
+        text_ = f"Offline. {h.error}".strip()
+        return [{"level": "critical", "text": text_, "key": "offline"}] if h.seen_at or h.error else []
     s, found = h.system or {}, []
     for d in s.get("disks", []):
         full = d["percent"] or 0
         if full >= 85:
-            found.append(("critical" if full >= 95 else "warning", f"Disk {d['mount']} is {full:.0f}% full"))
+            found.append(("critical" if full >= 95 else "warning", f"Disk {d['mount']} is {full:.0f}% full",
+                          f"disk {d['mount']}"))
     if (s.get("temperature") or 0) >= 75:
-        found.append(("critical" if s["temperature"] >= 82 else "warning", f"{s['temperature']:.0f} °C"))
+        found.append(("critical" if s["temperature"] >= 82 else "warning", f"{s['temperature']:.0f} °C", "hot"))
     if s.get("low_voltage"):
-        found.append(("critical", "Low voltage: check the power supply"))
+        found.append(("critical", "Low voltage: check the power supply", "voltage"))
     if (s.get("memory") or 0) >= 90:
-        found.append(("warning", f"Memory is {s['memory']:.0f}% full"))
+        found.append(("warning", f"Memory is {s['memory']:.0f}% full", "memory"))
     for c in (h.containers or {}).get("containers", []):
+        key = f"container {c['name']}"
         if c["health"] == "unhealthy":
-            found.append(("critical", f"Container {c['name']} is unhealthy"))
+            found.append(("critical", f"Container {c['name']} is unhealthy", key))
         elif c["state"] == "restarting":
-            found.append(("critical", f"Container {c['name']} keeps restarting"))
+            found.append(("critical", f"Container {c['name']} keeps restarting", key))
         elif c["state"] == "exited" and c["exit_code"] not in (0, 137, 143):  # 137 and 143: stopped by someone
-            found.append(("warning", f"Container {c['name']} stopped with error {c['exit_code']}"))
+            found.append(("warning", f"Container {c['name']} stopped with error {c['exit_code']}", key))
     if (h.containers or {}).get("docker") == "no answer":
-        found.append(("warning", "Docker doesn't answer"))
+        found.append(("warning", "Docker doesn't answer", "docker"))
     if s.get("failed_services"):
-        found.append(("warning", "Failed: " + ", ".join(s["failed_services"][:5])))
+        found.append(("warning", "Failed: " + ", ".join(s["failed_services"][:5]), "services"))
     if s.get("reboot_required"):
-        found.append(("info", "Needs a restart to finish updates"))
+        found.append(("info", "Needs a restart to finish updates", "reboot"))
     order = {"critical": 0, "warning": 1, "info": 2}
-    return [{"level": level, "text": t} for level, t in sorted(found, key=lambda x: order[x[0]])]
+    return [{"level": level, "text": t, "key": key} for level, t, key in sorted(found, key=lambda x: order[x[0]])]
 
 
 def show(h: Host, admin: bool, details: bool = False) -> dict[str, Any]:
@@ -176,7 +184,8 @@ def show(h: Host, admin: bool, details: bool = False) -> dict[str, Any]:
     listed = (h.containers or {}).get("containers", [])
     data: dict[str, Any] = {
         "id": h.id, "name": h.name, "address": h.address, "status": h.status, "online": online, "seen_at": h.seen_at,
-        "error": h.error, "control": h.control, "problems": problems(h, online), "system": h.system,
+        "error": h.error, "control": h.control,
+        "customer": h.customer, "problems": problems(h, online), "system": h.system,
         "docker": (h.containers or {}).get("docker"), "containers_total": len(listed) if h.containers else None,
         "containers_running": sum(c["state"] == "running" for c in listed) if h.containers else None,
     }
@@ -232,6 +241,16 @@ def approve(host_id: int, s: Admin, request: Request, db: Db) -> None:
     h.status = "active"
     audit.write(db, s.user.username, client_ip(request), "host.approve",
                 f"{h.name} ({h.address}) {'control' if h.control else 'look only'}, {fingerprint(h.host_key)}")
+    db.commit()
+
+
+@router.patch("/hosts/{host_id}", status_code=204)
+def change(host_id: int, body: HostChange, s: Admin, request: Request, db: Db) -> None:
+    h = _host(db, host_id)
+    before = f"{h.name} [{h.customer}]"
+    h.name = (clean(body.name) or h.name) if body.name is not None else h.name
+    h.customer = clean(body.customer) if body.customer is not None else h.customer
+    audit.write(db, s.user.username, client_ip(request), "host.change", f"{before} -> {h.name} [{h.customer}]")
     db.commit()
 
 

@@ -189,3 +189,12 @@ fieldset small { display: block; }
   nav a, nav a[href="#servers"] { font-size: .78rem; text-align: center; line-height: 1.2; min-width: 0; }
   .control button { flex: 1 1 45%; }
 }
+
+h3 { font-size: 1rem; margin: 0; }
+.check small { display: block; }
+form fieldset { margin: 0; }
+main > form:has(fieldset) { max-width: 40rem; }
+input[type="search"] { margin-bottom: 1rem; width: min(100%, 26rem); }
+@media (max-width: 1000px) and (min-width: 641px) { nav a, nav a[href="#servers"] { padding: 0 .5rem; } }
+@media (max-width: 640px) { nav a, nav a[href="#servers"] { font-size: .72rem; padding: 0 .1rem; } }
+.list + form, .list + .notice { margin-top: 1.25rem; }

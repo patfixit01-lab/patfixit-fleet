@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, type Container, type Host, type HostDetails, type Me } from "./api";
 import { Apps, ContainerButtons, ControlArea, FailedServices } from "./control";
-import { ago, duration, message, Notice, size, useLoad, when } from "./ui";
+import { byCustomer } from "./several";
+import { ago, duration, Field, Form, message, Notice, size, useLoad, when } from "./ui";
 
 const level = (percent: number, warn = 85, bad = 95) => (percent >= bad ? "bad" : percent >= warn ? "warn" : "");
 
@@ -29,7 +30,7 @@ export function HostGrid({ hosts }: { hosts: Host[] }) {
       {hosts.map((h) => (
         <a key={h.id} className={`host ${h.online ? "" : "old"}`} href={`#servers/${h.id}`}>
           <span className="row"><strong>{h.name}</strong><State host={h} /></span>
-          <small>{h.address}{h.system && `, ${h.system.model || h.system.os}`}</small>
+          <small>{h.customer && `${h.customer}, `}{h.address}{h.system && `, ${h.system.model || h.system.os}`}</small>
           {h.system ? (
             <>
               <Bar label="CPU" percent={h.system.cpu} />
@@ -57,13 +58,25 @@ export function ServersPage({ me, detail }: { me: Me; detail: string }) {
 
 function List({ admin }: { admin: boolean }) {
   const { data, error, reload } = useLoad<Host[]>("/hosts", 5);
+  const [search, setSearch] = useState("");
   const connected = data?.filter((h) => h.status !== "waiting") ?? [];
+  const found = connected.filter((h) => `${h.name} ${h.customer} ${h.address}`.toLowerCase().includes(search.toLowerCase()));
+  const groups = byCustomer(found);
   return (
     <>
       <div className="row head"><h1>Servers</h1>{admin && <a className="button primary" href="#servers/add">Add server</a>}</div>
       <Notice>{error}</Notice>
       <WaitingHosts hosts={data?.filter((h) => h.status === "waiting") ?? []} reload={reload} />
-      {connected.length > 0 ? <HostGrid hosts={connected} /> : data && <p>No server is connected yet.</p>}
+      {connected.length > 3 && <input type="search" aria-label="Search servers" placeholder="Name, customer or address" value={search}
+        onChange={(e) => setSearch(e.target.value)} />}
+      {groups.map(([customer, hosts]) => (
+        <section key={customer}>
+          {connected.some((h) => h.customer) && <h2>{customer || "Without a customer"}</h2>}
+          <HostGrid hosts={hosts} />
+        </section>
+      ))}
+      {data && !connected.length && <p>No server is connected yet.</p>}
+      {connected.length > 0 && !found.length && <p>Nothing found.</p>}
     </>
   );
 }
@@ -205,12 +218,32 @@ function Details({ id, admin }: { id: number; admin: boolean }) {
       </ControlArea>
       {admin && (
         <>
+          <NameAndCustomer host={h} />
           <h2>Disconnect</h2>
           <p>Fleet forgets this server and its history. Then remove Fleet's access there:</p>
           <pre>sudo /usr/local/lib/patfixit-fleet/remove</pre>
           {ask ? <button className="danger" onClick={remove}>Really remove {h.name}</button> : <button onClick={() => setAsk(true)}>Remove from Fleet</button>}
         </>
       )}
+    </>
+  );
+}
+
+function NameAndCustomer({ host }: { host: Host }) {
+  const [name, setName] = useState(host.name);
+  const [customer, setCustomer] = useState(host.customer);
+  const [done, setDone] = useState("");
+  const { data } = useLoad<Host[]>("/hosts");
+  return (
+    <>
+      <h2>Name and customer</h2>
+      <Form submit="Save" action={async () => { setDone(""); await api("PATCH", `/hosts/${host.id}`, { name, customer }); setDone("Saved."); }}>
+        <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} required />
+        <Field label="Customer" value={customer} onChange={(e) => setCustomer(e.target.value)} maxLength={60} list="customers"
+          hint="Servers with the same customer are shown together." />
+        <datalist id="customers">{[...new Set(data?.map((h) => h.customer).filter(Boolean))].map((c) => <option key={c} value={c} />)}</datalist>
+        <Notice kind="good">{done}</Notice>
+      </Form>
     </>
   );
 }

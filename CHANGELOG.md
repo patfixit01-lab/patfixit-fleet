@@ -1,6 +1,29 @@
 # Changelog
 
-## Unreleased: 0.2.0
+## Unreleased: 0.3.0
+
+### Added
+- **Control:** start, stop and restart containers, read logs, restart failed services, back up, check for updates, check-up, clean up images, restart and switch off servers. Chosen for each server when it joins.
+- **Apps:** install, update and remove the apps of the PatFixIt catalog, with live output.
+- **Command center:** one action on many servers. Updates go one server at a time and stop when one fails.
+- **Customers:** group and search servers by customer. Servers can be renamed.
+- **Alerts** by Telegram and ntfy, once when a problem stays and once when it is over.
+- **API tokens,** read-only or with everyday actions.
+- An activity list, and a new one-time code for risky actions.
+
+### Changed
+- "Account" is now called "Settings".
+
+### Upgrade
+- Servers from 0.2 stay look-only. Connect them again to control them.
+
+### Not tested
+- Restarting and switching off a real server.
+- Updating an app from the dashboard with a really new version.
+- Sending to the real Telegram and ntfy.sh.
+- A real Raspberry Pi, and servers other than Ubuntu 24.04 and 26.04.
+
+## 0.2.0, not released
 
 ### Added
 - Connect servers with one command and one approval. Fleet reads them over SSH with a key that can't open a shell.

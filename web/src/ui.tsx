@@ -1,4 +1,4 @@
-import { type FormEvent, type InputHTMLAttributes, type ReactNode, useCallback, useEffect, useState } from "react";
+import { type FormEvent, type InputHTMLAttributes, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 
 export const message = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong in this page. Reload it.");
@@ -7,8 +7,13 @@ export const message = (e: unknown) => (e instanceof ApiError ? e.message : "Som
 export function useLoad<T>(path: string, seconds = 0) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
+  const last = useRef(0);
   const reload = useCallback(async (background = false) => {
-    try { setData(await api<T>("GET", path, undefined, background)); setError(""); } catch (e) { setError(message(e)); }
+    const mine = ++last.current;  // an older answer that arrives late must not replace a newer one
+    try {
+      const next = await api<T>("GET", path, undefined, background);
+      if (mine === last.current) { setData(next); setError(""); }
+    } catch (e) { if (mine === last.current) setError(message(e)); }
   }, [path]);
   useEffect(() => {
     void reload();
@@ -36,7 +41,7 @@ export function Notice({ children, kind = "bad" }: { children: ReactNode; kind?:
 }
 
 /** A form that shows the server's answer and can't be sent twice. */
-export function Form({ action, submit, children }: { action: () => Promise<void>; submit: string; children: ReactNode }) {
+export function Form({ action, submit, children, disabled }: { action: () => Promise<void>; submit: string; children: ReactNode; disabled?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const send = async (e: FormEvent) => {
@@ -49,7 +54,7 @@ export function Form({ action, submit, children }: { action: () => Promise<void>
     <form onSubmit={send}>
       {children}
       <Notice>{error}</Notice>
-      <button className="primary" disabled={busy}>{busy ? "Please wait" : submit}</button>
+      <button className="primary" disabled={busy || disabled}>{busy ? "Please wait" : submit}</button>
     </form>
   );
 }

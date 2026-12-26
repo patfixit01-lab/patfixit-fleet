@@ -76,6 +76,12 @@ def control_this_machine(page):
     page.get_by_role("link", name="Activity").click()
     expect(page.get_by_text("Install: it-tools")).to_be_visible()
     no_sideways_scroll(page, "15-activity")
+    page.get_by_role("link", name="Command center").click()
+    page.get_by_label("Run a check-up").check()
+    page.locator("fieldset").last.get_by_role("checkbox").check()
+    page.get_by_role("button", name="Run on 1 server").click()
+    expect(page.locator(".state")).to_have_text("Done", timeout=180000)
+    no_sideways_scroll(page, "16-command-center")
     page.get_by_role("link", name="Servers").click()
     page.locator(".host").click()
 
@@ -180,7 +186,7 @@ with sync_playwright() as p:
     expect(phone.get_by_role("heading", name="Overview")).to_be_visible()
     assert phone.get_by_role("link", name="Users").count() == 0
     no_sideways_scroll(phone, "7-phone-overview")
-    phone.get_by_role("link", name="Account").click()
+    phone.get_by_role("link", name="Settings").click()
     expect(phone.get_by_text("This device")).to_be_visible()
     phone.get_by_label("Light colors").check()
     no_sideways_scroll(phone, "8-phone-account-light")

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import delete, select, text
@@ -75,11 +75,19 @@ ACTIONS = {
                             ((0, "The server began to switch off. Fleet can't tell when it is safe to unplug."),)),
 }
 ENDED = ("succeeded", "failed", "unknown")
+# Good for many servers at once. Restarting or switching off all of them by mistake would be too easy.
+SEVERAL = ("apps.check", "apps.backup", "host.diagnose", "apps.update", "host.cleanup")
+IN_TURN = ("apps.update", "host.cleanup")  # one server after the other, and stop when one fails
 
 
 class NewOperation(BaseModel):
     action: str = Field(max_length=40)
     target: str = Field(default="", max_length=128)
+
+
+class Several(BaseModel):
+    action: str = Field(max_length=40)
+    host_ids: list[int] = Field(min_length=1, max_length=200)
 
 
 class Follow(BaseModel):
@@ -251,8 +259,23 @@ async def run(op_id: str) -> None:
 
 
 def open_operations() -> list[str]:
+    """What has to be followed or started now."""
+    ready, skipped = [], []
     with Session(get_engine()) as db:
-        return list(db.scalars(select(Operation.id).where(Operation.status.in_(("queued", "running")))))
+        for op in db.scalars(select(Operation).where(Operation.status.in_(("queued", "running")))
+                             .order_by(Operation.batch, Operation.place)):
+            if op.status == "queued" and op.batch and op.action in IN_TURN:
+                earlier = set(db.scalars(select(Operation.status).where(Operation.batch == op.batch,
+                                                                       Operation.place < op.place)))
+                if earlier & {"failed", "unknown"}:
+                    skipped.append(op.id)
+                    continue
+                if earlier & {"queued", "running"}:
+                    continue
+            ready.append(op.id)
+    for op_id in skipped:
+        change(op_id, status="failed", note="Not started, because it did not work on a server before this one")
+    return ready
 
 
 async def supervise() -> None:
@@ -294,7 +317,7 @@ def controlled(db: Session, host_id: int, caller: Caller) -> Host:
 def show(op: Operation, output: bool = False) -> dict[str, Any]:
     data = {"id": op.id, "host_id": op.host_id, "host": op.host_name, "action": op.action,
             "label": ACTIONS[op.action].label if op.action in ACTIONS else op.action, "target": op.target,
-            "by": op.created_by, "status": op.status, "note": op.note, "created_at": op.created_at,
+            "by": op.created_by, "status": op.status, "note": op.note, "batch": op.batch, "created_at": op.created_at,
             "finished_at": op.finished_at}
     return data | {"output": op.output} if output else data
 
@@ -306,37 +329,70 @@ def actions(c: Reader) -> list[dict[str, Any]]:
             for k, a in ACTIONS.items() if ROLES.index(c.role) >= ROLES.index(a.role) and not (c.token and a.code)]
 
 
-@router.post("/hosts/{host_id}/operations", status_code=202)
-def start(host_id: int, body: NewOperation, c: Reader, request: Request, db: Db) -> dict[str, Any]:
-    a = ACTIONS.get(body.action)
+def allowed(name: str, target: str, c: Caller) -> Action:
+    a = ACTIONS.get(name)
     if a is None:
         raise problem(422, "no_such_action", "Fleet doesn't know this action.")
     if ROLES.index(c.role) < ROLES.index(a.role):
         raise problem(403, "not_allowed", f"This needs the role {a.role}.")
-    if bool(body.target) != bool(a.target):
+    if bool(target) != bool(a.target):
         raise problem(422, "bad_target", "Name what this is for." if a.target else "This action takes no target.")
-    h = controlled(db, host_id, c)
     if a.code and c.token:
         raise problem(403, "page_only", "API tokens can't do this. Do it on the Fleet page.")
     if a.code and not c.fresh:
         raise problem(403, "code_needed", "Type a new code from your authenticator app.")
+    return a
+
+
+def create(db: Session, h: Host, c: Caller, ip: str, action: str, target: str = "", batch: str = "",
+           place: int = 0) -> Operation:
     db.execute(text("SELECT pg_advisory_xact_lock(7777005, :h)"), {"h": h.id})
     busy = db.scalar(select(Operation).where(Operation.host_id == h.id, Operation.status.in_(("queued", "running"))))
     if busy:
         raise problem(409, "busy", "Another action is still running on this server.")
-    db.execute(delete(Operation).where(Operation.created_at < now() - timedelta(days=KEEP_DAYS)))
-    op = Operation(id=uuid.uuid4().hex, host_id=h.id, host_name=h.name, action=body.action, target=body.target,
-                   created_by=c.name, created_at=now(), status="queued", note="", output="", offset=0)
+    op = Operation(id=uuid.uuid4().hex, host_id=h.id, host_name=h.name, action=action, target=target,
+                   created_by=c.name, created_at=now(), status="queued", note="", output="", offset=0,
+                   batch=batch, place=place)
     db.add(op)
-    audit.write(db, c.name, client_ip(request), "action.start",
-                f"{h.name}: {body.action} {clean(body.target)}".strip())
+    audit.write(db, c.name, ip, "action.start", f"{h.name}: {action} {clean(target)}".strip())
+    return op
+
+
+@router.post("/hosts/{host_id}/operations", status_code=202)
+def start(host_id: int, body: NewOperation, c: Reader, request: Request, db: Db) -> dict[str, Any]:
+    # The server first, so that a look-only server says so instead of asking for a code.
+    h = controlled(db, host_id, c)
+    allowed(body.action, body.target, c)
+    db.execute(delete(Operation).where(Operation.created_at < now() - timedelta(days=KEEP_DAYS)))
+    op = create(db, h, c, client_ip(request), body.action, body.target)
     db.commit()
     return show(op)
 
 
+@router.post("/operations", status_code=202)
+def start_on_several(body: Several, c: Reader, request: Request, db: Db) -> list[dict[str, Any]]:
+    """One answer for each server: the action, or why it was not started there."""
+    if body.action not in SEVERAL:
+        raise problem(422, "one_by_one", "This action can only be started on one server at a time.")
+    allowed(body.action, "", c)
+    batch, answers = uuid.uuid4().hex, []
+    # Always the same order, so that two requests can't wait for each other.
+    for place, host_id in enumerate(sorted(set(body.host_ids))):
+        try:
+            answers.append(show(create(db, controlled(db, host_id, c), c, client_ip(request), body.action, batch=batch,
+                                       place=place)))
+        except HTTPException as e:
+            detail: Any = e.detail
+            answers.append({"host_id": host_id, "error": detail["message"]})
+    db.commit()
+    return answers
+
+
 @router.get("/operations")
-def operations(c: Reader, db: Db, host_id: int | None = None) -> list[dict[str, Any]]:
-    q = select(Operation).order_by(Operation.created_at.desc()).limit(50)
+def operations(c: Reader, db: Db, host_id: int | None = None, batch: str = "") -> list[dict[str, Any]]:
+    q = select(Operation).order_by(Operation.created_at.desc()).limit(200 if batch else 50)
+    if batch:
+        q = q.where(Operation.batch == batch)
     return [show(o) for o in db.scalars(q if host_id is None else q.where(Operation.host_id == host_id))]
 
 

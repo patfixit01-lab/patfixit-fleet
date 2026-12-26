@@ -105,6 +105,7 @@ class Host(Base):
     containers: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
     containers_at: Mapped[datetime | None] = mapped_column(Time)
     control: Mapped[bool] = mapped_column(default=False)  # chosen on the server, when it joined
+    customer: Mapped[str] = mapped_column(String(60), default="")
 
 
 class Operation(Base):
@@ -123,6 +124,19 @@ class Operation(Base):
     exit_code: Mapped[int | None]
     output: Mapped[str] = mapped_column(Text)
     offset: Mapped[int] = mapped_column(BigInteger)  # how much of the output Fleet has
+    batch: Mapped[str] = mapped_column(String(32), default="", index=True)  # started together on several servers
+    place: Mapped[int] = mapped_column(default=0)
+
+
+class Alert(Base):
+    """A problem that exists right now, and whether someone was told."""
+    __tablename__ = "alerts"
+    host_id: Mapped[int] = mapped_column(ForeignKey("hosts.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(240), primary_key=True)
+    level: Mapped[str] = mapped_column(String(16))
+    text: Mapped[str] = mapped_column(String(400))
+    since: Mapped[datetime] = mapped_column(Time)
+    sent_at: Mapped[datetime | None] = mapped_column(Time)
 
 
 class ApiToken(Base):

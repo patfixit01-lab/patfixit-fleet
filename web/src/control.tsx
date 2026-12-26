@@ -87,7 +87,7 @@ const TONE: Record<Operation["status"], [string, string]> = {
 };
 const isOpen = (o: Operation) => o.status === "queued" || o.status === "running";
 
-function Status({ op }: { op: Operation }) {
+export function Status({ op }: { op: Operation }) {
   return <span className={`state ${TONE[op.status][0]}`}>{TONE[op.status][1]}</span>;
 }
 

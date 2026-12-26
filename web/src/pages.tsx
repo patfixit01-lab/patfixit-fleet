@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { api, type Device, type Entry, type Host, type Me, type Overview, type Role, type User } from "./api";
+import { Alerts } from "./alerts";
 import { HostGrid } from "./servers";
 import { Tokens } from "./tokens";
 import { Field, Form, message, Notice, useLoad, when } from "./ui";
@@ -147,7 +148,7 @@ const ACTIONS: Record<string, string> = {
   "totp.setup": "Authenticator set up", "account.request": "Asked for an account", "account.refuse": "Account refused",
   "user.change": "Account changed", "user.reset": "Account reset on the server", "session.end": "Session ended",
   "password.change": "Password changed", "settings.change": "Setting changed", "host.code": "Join code made",
-  "host.join": "Server asked to join", "host.approve": "Server approved", "host.remove": "Server removed",
+  "host.join": "Server asked to join", "host.approve": "Server approved", "host.remove": "Server removed", "host.change": "Server renamed or moved", "alerts.change": "Alerts changed",
   "host.blocked": "Server blocked", "action.start": "Action started", "action.end": "Action ended", "logs.read": "Logs read",
   "code.fresh": "New code for an action", "token.create": "API token made", "token.delete": "API token deleted",
 };
@@ -201,7 +202,8 @@ export function AccountPage({ me, theme }: { me: Me; theme: ReactNode }) {
   };
   return (
     <>
-      <h1>Your account</h1>
+      <h1>Settings</h1>
+      <h2>Your account</h2>
       <p>{me.username}, {me.role}: {ROLE_HELP[me.role]}</p>
       {theme}
       <h2>Where you are logged in</h2>
@@ -226,7 +228,7 @@ export function AccountPage({ me, theme }: { me: Me; theme: ReactNode }) {
           required value={fresh} onChange={(e) => setFresh(e.target.value)} />
         <Notice kind="good">{done}</Notice>
       </Form>
-      {me.role === "admin" && <Tokens />}
+      {me.role === "admin" && <><Alerts /><Tokens /></>}
     </>
   );
 }
