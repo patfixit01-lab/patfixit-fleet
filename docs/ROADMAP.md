@@ -1,6 +1,6 @@
 # Fleet roadmap
 
-Status: proposal. Each phase starts only after you approve it, and is made of small pull requests. Size: S, M or L compares the work; it is not a time estimate.
+Status: approved on 25 December 2026. Each phase starts only after you approve it, and is made of small pull requests. Size: S, M or L compares the work; it is not a time estimate.
 
 | Phase | Result | Size | Changes servers? |
 |---|---|---|---|

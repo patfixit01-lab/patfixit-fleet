@@ -1,6 +1,6 @@
 # Decision log
 
-Short record of what was decided and why. All except D17 are **proposed** until the pull request is approved. Change a decision by adding a line, not by rewriting an old one.
+Short record of what was decided and why. All were **approved** on 25 December 2026; the open questions below are not settled. Change a decision by adding a line, not by rewriting an old one.
 
 | # | Decision | Why | What would change it |
 |---|---|---|---|

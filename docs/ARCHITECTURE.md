@@ -1,6 +1,6 @@
 # PatFixIt Fleet: architecture
 
-Status: **proposal, waiting for approval** (25 December 2026). Nothing described here is built.
+Status: **approved** on 25 December 2026. Nothing described here is built yet.
 
 Related: [audit and repositories](REPOSITORY-INTEGRATION.md) · [framework evaluation](FRAMEWORK-EVALUATION.md) · [security](SECURITY.md) · [API](API-DESIGN.md) · [mobile](MOBILE-APPLICATION.md) · [voice](VOICE-COMMANDS.md) · [roadmap and risks](ROADMAP.md) · [decisions](DECISIONS.md)
 

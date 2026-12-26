@@ -1,6 +1,6 @@
 # Phone app
 
-Status: proposal. Decision: **an installable web app (PWA) for the overview, and the Termix app for the terminal.** No own store app for now.
+Status: approved on 25 December 2026, not built yet. Decision: **an installable web app (PWA) for the overview, and the Termix app for the terminal.** No own store app for now.
 
 ## Who does what
 

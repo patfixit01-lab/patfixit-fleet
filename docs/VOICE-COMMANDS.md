@@ -1,6 +1,6 @@
 # Voice dictation
 
-Status: proposal. "Voice commands" here means **dictated text**. Nothing you say is ever run by itself.
+Status: approved on 25 December 2026, not built yet. "Voice commands" here means **dictated text**. Nothing you say is ever run by itself.
 
 ## The rule
 

@@ -1,6 +1,6 @@
 # Fleet API
 
-Status: proposal. FastAPI produces the OpenAPI file; this page sets the rules.
+Status: approved on 25 December 2026, not built yet. FastAPI produces the OpenAPI file; this page sets the rules.
 
 ## Rules
 
