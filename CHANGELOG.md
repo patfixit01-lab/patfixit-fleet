@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased: safe updates
+
+### Fixed
+- **Backups from before a change of the database can be restored.** Until now `restore` refused them, also those that an update had just made.
+- An update stops before the first change when the server lost Fleet's address. Before, it replaced the running Fleet with one that couldn't start.
+- An update stops when the database doesn't answer, instead of going on without a backup.
+
+### Added
+- **An update that fails goes back by itself:** version, database, certificates and settings. One that was cut off is cleaned up at the next run.
+- `install --restore FILE` goes to another version and its data in one step.
+- A clear warning before Fleet moves to another address.
+
+### Upgrade
+- The database doesn't change.
+- After an update that failed, its database stays as `fleet_failed` until the next one works. The last version stays as image `patfixit-fleet:previous`.
+
+### Not tested
+- A real power failure or a full disk during an update.
+- A large database. The copy needs as much free space as the database.
+
 ## Unreleased: 0.4.0
 
 ### Added
