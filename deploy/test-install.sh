@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests install.sh on a THROWAWAY Ubuntu 24.04 machine. It installs and deletes Fleet with all its data.
+# Tests install.sh on a THROWAWAY Ubuntu 24.04 or 26.04 machine. It installs and deletes Fleet with all its data.
 # Used by CI. Needs sudo, python3-venv and Google Chrome.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -50,6 +50,10 @@ refuses sudo -u patfixit-fleet sudo -n /bin/sh -c id
 refuses sudo -u patfixit-fleet tee -a /var/lib/patfixit-fleet/.ssh/authorized_keys < /dev/null
 
 step "Back up, change, restore"
+# A backup must also work when one from the same second exists already.
+key=$(sudo sha256sum $DIR/secrets/master_key | cut -c1-16)
+taken=(); for s in 0 1 2 3 4; do taken+=("$DIR/backups/fleet-$(date -d "+$s sec" +%Y%m%d-%H%M%S)-$key.dump"); done
+sudo touch "${taken[@]}"; sudo ./install.sh backup; sudo rm -f "${taken[@]}"
 sudo ./install.sh backup
 dump=$(sudo find $DIR/backups -name '*.dump' | sort | tail -1)
 sql() { sudo docker exec patfixit-fleet-db-1 psql -U fleet -d fleet -Atc "$1"; }
