@@ -18,6 +18,13 @@ Decided on 25 December 2026. They answer the open questions in [ROADMAP.md](ROAD
 | 12 | Fleet has API tokens and an MCP server. AI can read and propose, never approve or run |
 | 13 | F1 and F2 don't wait for `--json`. The gate reads the system and Docker directly, and uses `inventory --tsv`. Backup details and all actions still wait for a tagged release with `--json` |
 | 14 | A server joins with a one-time token and one approval by an admin. Nothing is scanned and logged in to |
+| 15 | Fleet is installed with one `install.sh`, on Ubuntu 24.04. Docker comes from Ubuntu's packages, not from a downloaded script |
+| 16 | The app deployment of PAT-OS is not rebuilt. Fleet uses the catalog of `patfixit.sh`, so there is one catalog to maintain |
+
+## Open
+
+- **A terminal and voice input inside Fleet** are in the newest specification (its phase 5). Decision 2 keeps the terminal in Termix. This is decided at F6, not before.
+- **Beszel, Uptime Kuma, Prometheus and Grafana:** the specification wants to connect them early. They are planned for F5, after Fleet's own live view.
 
 These documents replace the first plan in this repository, which made homelab the home of the engine and used Pocket ID and its own agent.
 

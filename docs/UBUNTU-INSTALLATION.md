@@ -1,0 +1,113 @@
+# Installing on Ubuntu Server 24.04
+
+The [README](../README.md) has the short way. This page has the details.
+
+## What the installer does
+
+`sudo ./install.sh install`, in this order:
+
+1. Checks Ubuntu version, processor, memory (1 GB or more) and disk (5 GB or more).
+2. Finds the server's address and refuses public ones.
+3. Shows its plan and asks.
+4. If Docker is missing: asks again, then installs `docker.io`, `docker-compose-v2` and `docker-buildx` from Ubuntu's packages. It runs no downloaded script.
+5. Checks that port 7777 is free.
+6. Makes random secrets and a certificate. Existing ones are kept.
+7. Builds the image, starts Fleet and waits until it answers over HTTPS.
+8. Shows the address and the setup code.
+
+Running it again is safe. It then works as an update and makes a backup first.
+
+**It never changes** the firewall, SSH, DNS, your router, or other containers and networks.
+
+## Where things are
+
+| Place | Content |
+|---|---|
+| `/opt/patfixit-fleet/fleet.env` | Address and version |
+| `/opt/patfixit-fleet/secrets/` | Database password, master key, certificate keys. Only for root |
+| `/opt/patfixit-fleet/ca.crt` | Certificate authority for your devices. Not secret |
+| `/opt/patfixit-fleet/backups/` | Backups and their checksums |
+| Docker volume `patfixit-fleet_db` | The database |
+| `/var/log/patfixit-fleet.log` | Log of the installer. Holds no passwords or setup codes |
+
+For another folder, set `FLEET_DIR` for every command: `sudo FLEET_DIR=/srv/fleet ./install.sh install`
+
+## Trust the certificate on a phone
+
+First get `/tmp/fleet-ca.crt` from [step 3 of the README](../README.md#step-3-trust-the-certificate) to your phone, for example with AirDrop, Files or an email to yourself. It isn't secret.
+
+**iPhone and iPad**
+
+1. Open the file. iOS says that a profile was downloaded.
+2. Settings, General, VPN & Device Management: tap the profile and install it.
+3. Settings, General, About, Certificate Trust Settings: switch on "PatFixIt Fleet CA".
+
+Without step 3 the warning stays.
+
+**Android**
+
+Settings, search for "CA certificate", install it and choose the file. The place differs by brand. Android warns about every certificate of your own; this one can sign for Fleet's address only.
+
+## Update
+
+```bash
+cd ~/patfixit-fleet
+git pull
+sudo ./install.sh install
+```
+
+**To go back:** `git log --oneline` shows the versions. Check out the old one, run `install` again, and restore the backup that the update made, because an old version may not understand a newer database:
+
+```bash
+git checkout OLD-COMMIT
+sudo ./install.sh install
+sudo ./install.sh restore /opt/patfixit-fleet/backups/FILE.dump
+```
+
+## Backup and restore
+
+```bash
+sudo ./install.sh backup
+sudo ./install.sh restore /opt/patfixit-fleet/backups/FILE.dump
+```
+
+- A backup holds accounts, settings and the audit log. It is checked after it is made.
+- Before a restore, the checksum and the key are checked and the current state is backed up. If the restore fails, nothing is changed.
+- There is no schedule yet. For a nightly backup, add this with `sudo crontab -e`:
+
+```text
+17 3 * * * /home/USER/patfixit-fleet/install.sh backup --yes >/dev/null
+```
+
+Old backups are never deleted for you.
+
+**On a new machine:** install Fleet, copy your saved `master_key` over `/opt/patfixit-fleet/secrets/master_key`, run `install` again, copy the `.dump` and `.dump.sha256` files, then restore.
+
+## Server gets a new address
+
+```bash
+sudo ./install.sh install --address NEW-ADDRESS
+```
+
+This makes a new certificate authority, so every device has to trust it again.
+
+## Uninstall
+
+```bash
+sudo ./install.sh uninstall                 # keeps all data
+sudo ./install.sh uninstall --delete-data   # asks you to type: delete my data
+```
+
+Docker stays installed in both cases.
+
+## Troubleshooting
+
+| Problem | Do this |
+|---|---|
+| "Reading the package list failed" | `sudo apt update` shows why. Often DNS, or an old repository |
+| "Could not get lock" while installing Docker | Ubuntu is updating itself. Wait a few minutes and run it again |
+| "Docker is installed but doesn't answer" | `systemctl status docker`, `journalctl -u docker -n 50` |
+| "Building Fleet failed" | Needs internet access to Docker Hub, npm and PyPI. See the log |
+| "Starting Fleet failed" | `sudo ./install.sh logs` |
+| Opens on the server, but not from your computer | A firewall in between. Docker opens its ports past `ufw`, so `ufw` is rarely the reason |
+| Locked out | `sudo ./install.sh reset-user NAME` |

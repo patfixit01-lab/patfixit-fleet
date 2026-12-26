@@ -18,7 +18,7 @@ Plans, not promises. Each phase is one or more small pull requests and **ends wi
 | Phase | Result you can use | Size | Main risk |
 |---|---|---|---|
 | **F0** | These documents | - | - |
-| **F1 Base** | Repository, CI, dev container, `install.sh`, HTTPS on port 7777, sign-up with approval, one-time codes, audit log, empty dashboard | L | Login mistakes |
+| **F1 Base** (built, version 0.1) | Repository, CI, dev container, `install.sh`, HTTPS on port 7777, sign-up with approval, one-time codes, audit log, empty dashboard | L | Login mistakes |
 | **F2a Read** | Host gate (read key), joining with one approval. Live hosts, containers and apps, on a phone too | L | Hostile input to the gate |
 | **F2b Alerts** | Default alerts, Telegram and ntfy | M | Too many alerts, so that nobody reads them |
 | **F2c API** | API tokens and a read-only MCP server | M | A leaked token |

@@ -1,6 +1,6 @@
 # PatFixIt Fleet: architecture
 
-Status: **planned, 25 December 2026. Nothing here is built.** [DECISIONS.md](DECISIONS.md) wins where this document differs: the standard address is port 7777 without a proxy (7), and Fleet collects live metrics itself (10).
+Status: **F1 is built (version 0.1): app, database, login, installer. The rest is planned.** [DECISIONS.md](DECISIONS.md) wins where this document differs: the standard address is port 7777 without a proxy (7), and Fleet collects live metrics itself (10).
 
 | Document | Content |
 |---|---|
