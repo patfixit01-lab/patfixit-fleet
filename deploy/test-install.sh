@@ -38,6 +38,10 @@ sudo -u nobody ls $DIR/secrets 2>/dev/null && fail "other users can read the sec
 step "Use it in a browser"
 python3 -m venv /tmp/e2e && /tmp/e2e/bin/pip install -q playwright pyotp pexpect
 sudo systemctl start ssh
+# An app outside Docker, which Fleet has to find by itself
+printf '%s\n' '[Unit]' 'Description=An app outside Docker' '[Service]' 'ExecStart=/usr/bin/python3 -u -m http.server 8099 --directory /var/empty' \
+    | sudo tee /etc/systemd/system/fleet-test-app.service > /dev/null
+sudo mkdir -p /var/empty; sudo systemctl daemon-reload; sudo systemctl start fleet-test-app
 mkdir -p /tmp/shots; /tmp/e2e/bin/python web/e2e.py "$url" "$setup" /tmp/shots --join --docker
 
 step "What Fleet can do on a server"
@@ -54,6 +58,9 @@ ask() { sudo -u patfixit-fleet env SSH_ORIGINAL_COMMAND=act /usr/local/lib/patfi
 id32=$(openssl rand -hex 16)
 [[ $(ask "{\"do\":\"start\",\"op\":\"$id32\",\"action\":\"shell\",\"target\":\"id\"}") == *error* ]] || fail "an unknown action was taken"
 [[ $(ask "{\"do\":\"start\",\"op\":\"$id32\",\"action\":\"container.stop\",\"target\":\"patfixit-fleet-db-1\"}") == *"Fleet itself"* ]] || fail "Fleet can stop itself"
+[[ $(ask '{"do":"view","name":"docker.inspect","target":"patfixit-fleet-db-1","lines":1}') != *POSTGRES* ]] || fail "a view shows environment variables"
+[[ $(ask '{"do":"view","name":"shell","target":"id","lines":1}') == *error* ]] || fail "an unknown view was taken"
+[[ $(ask "{\"do\":\"start\",\"op\":\"$id32\",\"action\":\"service.stop\",\"target\":\"ssh.service\"}") == *"needs this service"* ]] || fail "Fleet can cut itself off"
 [[ $(ask '{"do":"apps"}') == *'"engine": "PatFixIt '*jellyfin* ]] || fail "no app catalog"
 refuses sudo -u patfixit-fleet tee -a /var/lib/patfixit-fleet/.ssh/authorized_keys < /dev/null
 

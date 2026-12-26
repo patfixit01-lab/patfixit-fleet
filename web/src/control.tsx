@@ -1,12 +1,13 @@
 /** Everything that changes a server: buttons, the question before, live output, apps, logs and the activity list. */
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { type Action, api, ApiError, type AppList, type Container, type HostDetails, type Operation } from "./api";
+import { type Action, api, ApiError, type AppList, type Container, type HostDetails, type Operation, type Said as Answer, type Unit } from "./api";
 import { useFreshCode } from "./fresh";
 import { Output } from "./output";
 import { message, Notice, useLoad, when } from "./ui";
 
-interface Control { can: (action: string) => Action | undefined; ask: (action: string, target?: string) => void; busy: boolean }
-const Context = createContext<Control>({ can: () => undefined, ask: () => undefined, busy: false });
+type Place = Pick<HostDetails, "id" | "name" | "address">;
+interface Control { newest: boolean; can: (action: string) => Action | undefined; ask: (action: string, target?: string) => void; busy: boolean }
+const Context = createContext<Control>({ newest: false, can: () => undefined, ask: () => undefined, busy: false });
 
 export function ControlArea({ host, children }: { host: HostDetails; children: ReactNode }) {
   const { data: actions } = useLoad<Action[]>("/actions");
@@ -26,7 +27,7 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
   const ended = useCallback(async () => { await reload(); setGoing(false); }, [reload]);
   const started = useCallback((id: string) => { setAsked(undefined); setGoing(true); setMine(id); setShown(id); void reload(); }, [reload]);
   return (
-    <Context.Provider value={{ can, busy, ask: (name, target = "") => {
+    <Context.Provider value={{ newest: (host.agent ?? 1) >= 2, can, busy, ask: (name, target = "") => {
       const action = can(name);
       if (action) setAsked({ action, target });
     } }}>
@@ -46,8 +47,8 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
   );
 }
 
-function Question({ host, action, target, close, started }:
-  { host: HostDetails; action: Action; target: string; close: () => void; started: (id: string) => void }) {
+export function Question({ host, action, target, close, started }:
+  { host: Place; action: Action; target: string; close: () => void; started: (id: string) => void }) {
   const box = useRef<HTMLDialogElement>(null);
   const { field, guard } = useFreshCode();
   const [bad, setBad] = useState("");
@@ -93,7 +94,7 @@ function took(op: Operation): string {
 }
 
 /** One action, with output that grows while it runs. */
-function Live({ id, close, ended, jump = false }: { id: string; jump?: boolean; close?: () => void; ended?: () => void }) {
+export function Live({ id, close, ended, jump = false }: { id: string; jump?: boolean; close?: () => void; ended?: () => void }) {
   const [op, setOp] = useState<Operation>();
   const [bad, setBad] = useState("");
   const top = useRef<HTMLElement>(null);
@@ -132,17 +133,22 @@ function Live({ id, close, ended, jump = false }: { id: string; jump?: boolean; 
 }
 
 export function ContainerButtons({ c, hostId }: { c: Container; hostId: number }) {
-  const { can, ask, busy } = useContext(Context);
-  const [logs, setLogs] = useState(false);
+  const { can, ask, busy, newest } = useContext(Context);
+  const [open, setOpen] = useState<"" | "logs" | "inspect">("");
+  const logs = open === "logs";
   if (!can("container.start") || c.project === "patfixit-fleet") return null;
   const names = c.state === "running" || c.state === "restarting" ? ["container.restart", "container.stop"] : ["container.start"];
   return (
     <>
       <div className="buttons">
         {names.map((n) => can(n) && <button key={n} disabled={busy} aria-label={`${can(n)!.label} ${c.name}`} onClick={() => ask(n, c.name)}>{can(n)!.label}</button>)}
-        <button aria-expanded={logs} aria-label={`Logs of ${c.name}`} onClick={() => setLogs(!logs)}>{logs ? "Hide logs" : "Logs"}</button>
+        <button aria-expanded={logs} aria-label={`Logs of ${c.name}`} onClick={() => setOpen(logs ? "" : "logs")}>{logs ? "Hide logs" : "Logs"}</button>
+        {newest && <button aria-expanded={open === "inspect"} aria-label={`Details of ${c.name}`} onClick={() => setOpen(open === "inspect" ? "" : "inspect")}>
+          {open === "inspect" ? "Hide details" : "Details"}</button>}
       </div>
-      {logs && <Logs path={`/hosts/${hostId}/containers/${encodeURIComponent(c.name)}/logs`} />}
+      {logs && (newest ? <Said hostId={hostId} line={(n) => `docker logs --tail ${n} ${c.name}`} long />
+        : <Logs path={`/hosts/${hostId}/containers/${encodeURIComponent(c.name)}/logs`} />)}
+      {open === "inspect" && <Said hostId={hostId} line={() => `docker inspect ${c.name}`} />}
     </>
   );
 }
@@ -160,6 +166,96 @@ function Logs({ path }: { path: string }) {
   );
 }
 
+/** The answer to one command that only looks. long: with a choice of how many lines. */
+export function Said({ hostId, line, long = false }: { hostId: number; line: (lines: number) => string; long?: boolean }) {
+  const [lines, setLines] = useState(200);
+  const [text, setText] = useState<string>();
+  const [bad, setBad] = useState("");
+  const box = useRef<HTMLPreElement>(null);
+  const command = line(lines);
+  const last = useRef(0);
+  const load = useCallback(async () => {
+    const mine = ++last.current;
+    try {
+      const r = await api<Answer>("POST", `/hosts/${hostId}/console`, { line: command });
+      if (mine === last.current) { setText(r.kind === "output" ? r.text : ""); setBad(""); }
+    } catch (e) { if (mine === last.current) setBad(message(e)); }
+  }, [hostId, command]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (box.current && long) box.current.scrollTop = box.current.scrollHeight; }, [text, long]);
+  return (
+    <div className="logs">
+      <Notice>{bad}</Notice>
+      {text !== undefined ? <pre ref={box} tabIndex={0}>{text || "No messages."}</pre> : !bad && <p className="dim">Loading</p>}
+      <div className="buttons">
+        <button onClick={load}>Load again</button>
+        {long && <select aria-label="Lines" value={lines} onChange={(e) => setLines(Number(e.target.value))}>
+          {[50, 200, 500, 2000].map((n) => <option key={n} value={n}>Last {n} lines</option>)}</select>}
+      </div>
+    </div>
+  );
+}
+
+export const serviceActions = (running: boolean, safe = true) =>
+  running ? ["service.restart", ...(safe ? ["service.stop"] : [])] : ["service.start"];
+
+function ServiceButtons({ name, running, safe, hostId }: { name: string; running: boolean; safe?: boolean; hostId: number }) {
+  const { can, ask, busy } = useContext(Context);
+  const [logs, setLogs] = useState(false);
+  if (!can("service.restart")) return null;
+  return (
+    <>
+      <div className="buttons">
+        {serviceActions(running, safe).map((n) => can(n) && <button key={n} disabled={busy} aria-label={`${can(n)!.label} ${name}`} onClick={() => ask(n, name)}>
+          {can(n)!.label.replace(" service", "")}</button>)}
+        <button aria-expanded={logs} aria-label={`Logs of ${name}`} onClick={() => setLogs(!logs)}>{logs ? "Hide logs" : "Logs"}</button>
+      </div>
+      {logs && <Said hostId={hostId} line={(n) => `journalctl -u ${name} -n ${n}`} long />}
+    </>
+  );
+}
+
+/** Apps outside Docker are found by their open ports. The whole list of services is asked for only when someone wants it. */
+export function Services({ host }: { host: HostDetails }) {
+  const { can, newest } = useContext(Context);
+  const [all, setAll] = useState(false);
+  if (!newest) return null;
+  return (
+    <>
+      <h2>Outside Docker</h2>
+      {host.services.length ? (
+        <ul className="containers">{host.services.map((s) => (
+          <li key={s.name}><div className="grow"><strong>{s.name.replace(/\.service$/, "")}</strong><small>{s.description}</small></div>
+            <span className="state good">Running</span><small className="numbers">Port {s.ports.join(", ")}</small>
+            <ServiceButtons name={s.name} running hostId={host.id} /></li>
+        ))}</ul>
+      ) : <p>No other app listens on the network.</p>}
+      {host.online && can("service.restart") && (all ? <AllServices host={host} /> : <button className="spaced" onClick={() => setAll(true)}>Show all services</button>)}
+    </>
+  );
+}
+
+function AllServices({ host }: { host: HostDetails }) {
+  const { busy } = useContext(Context);
+  const { data, error, reload } = useLoad<Unit[]>(`/hosts/${host.id}/services`);
+  const [search, setSearch] = useState("");
+  const before = useRef(busy);
+  useEffect(() => { if (before.current && !busy) void reload(true); before.current = busy; }, [busy, reload]);
+  return (
+    <>
+      <h2>All services</h2>
+      <Notice>{error}</Notice>
+      {!data && !error && <p className="dim">Loading</p>}
+      {data && <input type="search" aria-label="Search services" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />}
+      <ul className="containers">{data?.filter((u) => `${u.name} ${u.description}`.toLowerCase().includes(search.toLowerCase())).map((u) => (
+        <li key={u.name}><div className="grow"><strong>{u.name.replace(/\.service$/, "")}</strong><small>{u.description}</small></div>
+          <span className={`state ${u.active === "active" ? "good" : u.active === "failed" ? "bad" : ""}`}>{u.sub}</span><small className="numbers" />
+          <ServiceButtons name={u.name} running={u.active === "active"} safe={u.safe} hostId={host.id} /></li>
+      ))}</ul>
+    </>
+  );
+}
+
 export function FailedServices({ names }: { names: string[] }) {
   const { can, ask, busy } = useContext(Context);
   const units = names.filter((n) => n.endsWith(".service"));
@@ -174,7 +270,7 @@ export function Apps({ host }: { host: HostDetails }) {
   return allowed ? <AppsList host={host} can={can} ask={ask} busy={busy} /> : null;
 }
 
-function AppsList({ host, can, ask, busy }: { host: HostDetails } & Control) {
+function AppsList({ host, can, ask, busy }: { host: HostDetails } & Omit<Control, "newest">) {
   const { data, error, reload } = useLoad<AppList>(`/hosts/${host.id}/apps`);
   const [search, setSearch] = useState("");
   const [all, setAll] = useState(false);

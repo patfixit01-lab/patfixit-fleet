@@ -27,6 +27,8 @@ Decided on 25 December 2026. They answer the open questions in [IMPLEMENTATION_R
 | 21 | Asking and approving are one step on the page, with a new one-time code for risky actions. A second person is not needed |
 | 22 | Fleet serves several customers of one MSP: servers are grouped by customer. Rights for each customer come later |
 | 23 | **Adds to 17.** Ubuntu 22.04 is supported as well, as long as it gets security updates. An update is never refused because of the system |
+| 24 | **Keeps 2 and 14.** The dashboard has a command line with a fixed list of commands, not a terminal. A full shell stays in Termix until the terminal is decided |
+| 25 | Servers are read and controlled over SSH from Fleet, not by an agent that connects to Fleet. The specification for remote servers preferred outbound connections, so that a server needs no public port. It needs none here either: only SSH, from Fleet's address, on the LAN or VPN. One key for each server, a checked host key and the join code give both sides their identity |
 
 ## Open
 

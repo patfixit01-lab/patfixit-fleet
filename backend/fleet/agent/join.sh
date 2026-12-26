@@ -64,9 +64,9 @@ TXT
         command -v systemctl >/dev/null || die "Control needs a server with systemd."
         cat <<TXT
 CONTROL IS ON. People you give the role operator or admin in Fleet can, on this server and as root:
-  - start, stop and restart containers, and read their logs
+  - start, stop and restart containers and services, and read their logs
   - deploy, update, back up and remove apps with PatFixIt (data in $DATA_HOME, user $OWNER)
-  - restart services, clean up unused images, restart the server and switch it off
+  - clean up unused images, restart the server and switch it off
 Fleet can't run any other command. Whoever takes over Fleet could use this list, so keep Fleet on your own network.
 
 TXT

@@ -5,7 +5,8 @@ import { ActivityPage } from "./control";
 import { Login, OneTimeCode, Register, Setup } from "./login";
 import { AccountPage, AuditPage, OverviewPage, UsersPage } from "./pages";
 import { ServersPage } from "./servers";
-import { CommandCenter } from "./several";
+import { CommandCenter } from "./running";
+import { ManyServers, NAMES } from "./several";
 import { message, Notice } from "./ui";
 import "./style.css";
 
@@ -69,7 +70,7 @@ function App() {
       <main key={shown + detail}>
         {shown === "overview" && <OverviewPage me={me} />}
         {shown === "servers" && <ServersPage me={me} detail={detail} />}
-        {shown === "command" && <CommandCenter start={detail} />}
+        {shown === "command" && (NAMES.includes(detail) ? <ManyServers start={detail} /> : <CommandCenter />)}
         {shown === "activity" && <ActivityPage detail={detail} />}
         {shown === "users" && <UsersPage />}
         {shown === "audit" && <AuditPage />}

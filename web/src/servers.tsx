@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Container, type Host, type HostDetails, type Me } from "./api";
-import { Apps, ContainerButtons, ControlArea, FailedServices } from "./control";
+import { Apps, ContainerButtons, ControlArea, FailedServices, Services } from "./control";
 import { byCustomer } from "./several";
 import { ago, duration, Field, Form, message, Notice, size, useLoad, when } from "./ui";
 
@@ -52,7 +52,7 @@ export function HostGrid({ hosts }: { hosts: Host[] }) {
 
 export function ServersPage({ me, detail }: { me: Me; detail: string }) {
   if (detail === "add" && me.role === "admin") return <AddServer />;
-  if (/^\d+$/.test(detail)) return <Details id={Number(detail)} admin={me.role === "admin"} />;
+  if (/^\d+$/.test(detail)) return <Details id={Number(detail)} admin={me.role === "admin"} operator={me.role !== "viewer"} />;
   return <List admin={me.role === "admin"} />;
 }
 
@@ -120,6 +120,7 @@ function AddServer() {
   const { data, reload } = useLoad<Host[]>("/hosts", 3);
   const [known, setKnown] = useState<number[]>();
   const make = async () => { try { setJoin(await api("POST", "/hosts/join-code", { control })); setBad(""); } catch (e) { setBad(message(e)); } };
+  const cancel = async () => { try { await api("DELETE", "/hosts/join-code"); setJoin(undefined); setBad(""); } catch (e) { setBad(message(e)); } };
   useEffect(() => { if (data && !known) setKnown(data.filter((h) => h.status !== "waiting").map((h) => h.id)); }, [data, known]);
   const waiting = data?.filter((h) => h.status === "waiting") ?? [];
   const fresh = data?.filter((h) => h.status !== "waiting" && known && !known.includes(h.id)) ?? [];
@@ -146,7 +147,8 @@ function AddServer() {
           <li><h2>Run this on the server</h2><pre>{join.command}</pre><Copy text={join.command} /></li>
           <li><h2>Type this code when it asks</h2><p className="bigcode">{join.code}</p>
             <p className="dim">It works once, until {new Date(join.expires_at).toLocaleTimeString(undefined, { timeStyle: "short" })}.
-              <button className="link inline" onClick={make}>Make a new code</button></p></li>
+              <button className="link inline" onClick={make}>Make a new code</button>
+              <button className="link inline" onClick={cancel}>Cancel this code</button></p></li>
           <li><h2>Approve it here</h2>
             {waiting.length ? <WaitingHosts hosts={waiting} reload={reload} /> : !fresh.length && <p role="status">Waiting for the server.</p>}
             {fresh.length > 0 && <HostGrid hosts={fresh} />}
@@ -157,8 +159,9 @@ function AddServer() {
   );
 }
 
-function Details({ id, admin }: { id: number; admin: boolean }) {
-  const { data: h, error } = useLoad<HostDetails>(`/hosts/${id}`, 5);
+function Details({ id, admin, operator }: { id: number; admin: boolean; operator: boolean }) {
+  const { data: h, error, reload } = useLoad<HostDetails>(`/hosts/${id}`, 5);
+  const [looking, setLooking] = useState(false);
   const [ask, setAsk] = useState(false);
   const [bad, setBad] = useState("");
   const [search, setSearch] = useState("");
@@ -167,12 +170,18 @@ function Details({ id, admin }: { id: number; admin: boolean }) {
   const remove = async () => {
     try { await api("DELETE", `/hosts/${id}`); location.hash = "servers"; } catch (e) { setBad(message(e)); }
   };
+  const look = async () => {
+    setLooking(true);
+    try { await api("POST", `/hosts/${id}/refresh`); await new Promise((r) => setTimeout(r, 2500)); await reload(); setBad(""); } catch (e) { setBad(message(e)); }
+    setLooking(false);
+  };
   const containers = h.containers.filter((c) => `${c.name} ${c.image} ${c.project}`.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   return (
     <>
       <a href="#servers">All servers</a>
-      <div className="row head"><h1>{h.name}</h1><State host={h} /></div>
+      <div className="row head"><h1>{h.name}</h1><State host={h} />
+        {operator && h.status === "active" && <button disabled={looking} onClick={look}>{looking ? "Looking" : "Look now"}</button>}</div>
       <Notice>{error || bad}</Notice>
       <ControlArea host={h}>
         {h.problems.length > 0 && <ul className="log">{h.problems.map((p) =>
@@ -192,6 +201,8 @@ function Details({ id, admin }: { id: number; admin: boolean }) {
               </section>
               <dl>
                 <dt>Address</dt><dd>{h.address}</dd>
+              <dt>Last answer</dt><dd>{h.seen_at ? when(h.seen_at) : "None yet"}</dd>
+              <dt>Fleet's program</dt><dd>Version {h.agent}, {h.control ? "look and control" : "look only"}</dd>
                 <dt>System</dt><dd>{s.os}{s.model && `, ${s.model}`}</dd>
                 <dt>Kernel</dt><dd>{s.kernel}, {s.arch}</dd>
                 <dt>Up</dt><dd>{duration(s.uptime)}</dd>
@@ -215,6 +226,7 @@ function Details({ id, admin }: { id: number; admin: boolean }) {
           </>
         ) : <p>{h.docker === "ok" ? "Docker runs, without any container." : h.docker === "missing" ? "Docker isn't installed on this server."
           : h.docker ? "Docker is installed but doesn't answer." : "Not checked yet."}</p>}
+      <Services host={h} />
       </ControlArea>
       {admin && (
         <>
@@ -248,22 +260,26 @@ function NameAndCustomer({ host }: { host: Host }) {
   );
 }
 
-const rank = (c: Container) => (c.health === "unhealthy" || c.state === "restarting" ? 0 : c.state !== "running" ? 1 : 2);
+export const rank = (c: Container) => (c.health === "unhealthy" || c.state === "restarting" ? 0 : c.state !== "running" ? 1 : 2);
 
 function ContainerRow({ c, hostId }: { c: Container; hostId: number }) {
-  const tone = rank(c) === 0 ? "bad" : c.state !== "running" ? "" : "good";
-  const text = c.health === "unhealthy" ? "Unhealthy" : c.state === "running" ? (c.health === "healthy" ? "Healthy" : "Running")
-    : c.state === "exited" ? `Stopped${c.exit_code ? `, error ${c.exit_code}` : ""}` : c.state;
   return (
     <li>
       <div className="grow"><strong>{c.name}</strong><small>{c.image}</small></div>
-      <span className={`state ${tone}`}>{text}</span>
+      <ContainerState c={c} />
       <small className="numbers">{c.cpu !== null && `${c.cpu.toFixed(1)}% CPU`}{c.memory !== null && `, ${size(c.memory)}`}
         {c.restarts > 0 && `, ${c.restarts} restarts`}</small>
       {c.ports && <small className="ports">{c.ports}</small>}
       <ContainerButtons c={c} hostId={hostId} />
     </li>
   );
+}
+
+export function ContainerState({ c }: { c: Container }) {
+  const tone = rank(c) === 0 ? "bad" : c.state !== "running" ? "" : "good";
+  const text = c.health === "unhealthy" ? "Unhealthy" : c.state === "running" ? (c.health === "healthy" ? "Healthy" : "Running")
+    : c.state === "exited" ? `Stopped${c.exit_code ? `, error ${c.exit_code}` : ""}` : c.state;
+  return <span className={`state ${tone}`}>{text}</span>;
 }
 
 function History({ rows }: { rows: (number | null)[][] }) {

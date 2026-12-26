@@ -5,7 +5,7 @@ import { Status } from "./control";
 import { useFreshCode } from "./fresh";
 import { Form, Notice, useLoad } from "./ui";
 
-const NAMES = ["apps.check", "host.diagnose", "apps.backup", "apps.update", "host.cleanup"];
+export const NAMES = ["apps.check", "host.diagnose", "apps.backup", "apps.update", "host.cleanup"];
 const IN_TURN = ["apps.update", "host.cleanup"];
 const usableHost = (h: Host) => h.control && h.status === "active" && h.online;
 type Answer = Operation | { host_id: number; error: string };
@@ -42,7 +42,7 @@ export function QuickActions({ hosts, admin }: { hosts: Host[]; admin: boolean }
   );
 }
 
-export function CommandCenter({ start }: { start: string }) {
+export function ManyServers({ start }: { start: string }) {
   const { data: hosts, error } = useLoad<Host[]>("/hosts", 10);
   const { data: actions } = useLoad<Action[]>("/actions");
   const [chosen, setChosen] = useState<number[]>([]);
@@ -63,7 +63,8 @@ export function CommandCenter({ start }: { start: string }) {
   if (answers) return <Results answers={answers} hosts={hosts ?? []} back={() => setAnswers(undefined)} />;
   return (
     <>
-      <h1>Command center</h1>
+      <a href="#command">Command center</a>
+      <h1>Many servers</h1>
       <Notice>{error}</Notice>
       <p>Run one action on many servers. Restarting and switching off stay on the page of each server, so that nobody stops all of them by mistake.</p>
       {hosts && actions && !usable.length ? <p>Your role can only look.</p> : hosts && !ready.length ? (

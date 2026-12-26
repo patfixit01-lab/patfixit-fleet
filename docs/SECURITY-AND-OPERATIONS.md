@@ -1,6 +1,6 @@
 # Security and operations
 
-What is built in version 0.3. The design for later phases is in [SECURITY_PLAN.md](SECURITY_PLAN.md).
+What is built in version 0.4. The design for later phases is in [SECURITY_PLAN.md](SECURITY_PLAN.md).
 
 ## Boundaries
 
@@ -32,19 +32,42 @@ The server has this list itself (`/usr/local/lib/patfixit-fleet/act`) and checks
 
 | Action | Role | New code |
 |---|---|---|
-| Start or restart a container, check for updates, back up, check-up, read logs | operator | No |
-| Stop a container, restart a service, update apps | operator | Yes |
+| Start or restart a container, start a service, use the command line to look, check for updates, back up, check-up, read logs | operator | No |
+| Stop a container, stop or restart a service, update apps | operator | Yes |
 | Install or remove an app, clean up images, restart or switch off the server | admin | Yes |
 
 - **Nothing runs twice.** Each action has a random number, and the server refuses to start a number again.
 - **One at a time** for each server. It goes on when the connection or Fleet is lost, and Fleet finds the result afterwards. Without an answer the result is "not known", never "done".
 - **On many servers:** only check, check-up, back up, update and clean up. The last two go one server after the other and stop when one fails.
 - **Removing an app keeps its data.** Deleting data and restoring a backup are not on the list. Neither are the firewall, SSH and user accounts.
+- **Services that the server or Fleet needs can't be stopped:** SSH, Docker, systemd, the network, VPNs, the firewall and Proxmox. They can be restarted.
 - **Fleet can't stop itself:** its own containers are refused.
 - **`patfixit.sh`** is downloaded when a server joins, from one fixed commit of patfixit-homelab, and used only when its SHA-256 is the one in Fleet's code. Only root can change it there.
 - **Output** can hold private things, so viewers don't see it. Fleet keeps it for 30 days. Who read container logs is in the audit log.
 - **API tokens** are stored as a hash, end after at most a year, and can never do what needs a code.
 - **Telegram and ntfy** get names of servers, customers and containers. Their tokens are encrypted with the master key.
+
+## The command line
+
+It looks like a shell, but it isn't one. Fleet compares the line with a short list and turns it into the name of a view or an action. **What you type is never sent to a server.** Characters such as `;`, `|`, `$` and quotes are refused, and so is every option that is not on the list.
+
+| Command | Does |
+|---|---|
+| `hostname`, `uptime`, `df -h`, `free -h` | Look at the server |
+| `docker ps`, `docker stats`, `docker logs [--tail N] NAME`, `docker inspect NAME` | Look at containers. `inspect` shows named fields only, never environment variables |
+| `systemctl list-units`, `systemctl --failed`, `systemctl status NAME`, `journalctl -u NAME [-n N]` | Look at services |
+| `docker start`, `stop`, `restart NAME` and `systemctl start`, `stop`, `restart NAME` | The action with that name |
+| `patfixit deploy`, `update`, `remove NAME`, `patfixit backup`, `diagnose`, `cleanup`, `update --check` | The action with that name |
+| `reboot`, `poweroff` | The action with that name |
+
+- Looking needs the role operator and a server with control. It ends after 25 seconds, and gives at most 2000 lines and 200 KB.
+- A command that changes something only opens the question that the button opens. Rights, one-time codes and the activity list are the same.
+- **The audit log** has who looked at what on which server. A refused line is noted without its text, because it can be a password typed in the wrong window.
+- Deleting containers and volumes, and changing the firewall, are not on the list.
+
+## Apps outside Docker
+
+Fleet lists services that listen on the network, by their open TCP ports (`ss`). It leaves out parts of the system such as SSH, and what listens on the server itself only.
 
 ## Destructive operations
 

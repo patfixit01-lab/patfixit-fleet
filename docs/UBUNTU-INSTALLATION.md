@@ -56,6 +56,8 @@ git pull
 sudo ./install.sh install
 ```
 
+Versions 0.3 and 0.4 have the same database, and servers connected with 0.4 also work with 0.3.
+
 **To go back:** `git log --oneline` shows the versions. Check out the old one, run `install` again, and restore the backup that the update made, because an old version may not understand a newer database:
 
 ```bash
