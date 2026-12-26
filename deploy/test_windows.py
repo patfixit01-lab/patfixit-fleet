@@ -43,7 +43,8 @@ with Session(get_engine()) as db, contextlib.redirect_stdout(out):
     assert cli.setup_code(db) == 0
 log = open(work / "fleet.log", "w")  # noqa: SIM115
 fleet = subprocess.Popen([sys.executable, "-m", "uvicorn", "fleet.main:app", "--host", IP, "--port", "7777",
-                          "--ssl-certfile", str(work / "tls.crt"), "--ssl-keyfile", str(work / "tls.key")],
+                          "--ssl-certfile", str(work / "tls.crt"), "--ssl-keyfile", str(work / "tls.key"),
+                          "--no-access-log"],
                          stdout=log, stderr=log)
 BASE = f"https://{IP}:7777"
 http = httpx.Client(base_url=BASE + "/api/v1", verify=False, headers={"x-fleet": "1", "origin": BASE}, timeout=90)  # noqa: S501
@@ -181,6 +182,12 @@ try:
                       r"[bool](Select-String patfixit-fleet C:\ProgramData\ssh\administrators_authorized_keys)").stdout.split()
     assert left == ["False"] * 4, left
     print("Windows test passed")
+except BaseException:
+    powershell("Get-WinEvent -LogName OpenSSH/Operational -MaxEvents 15 | Format-List TimeCreated, Message; "
+               r"Get-Content C:\ProgramData\ssh\sshd_config | Where-Object { $_ -match '^\s*[^#\s]' }; "
+               r"(Get-Acl C:\ProgramData\ssh\administrators_authorized_keys) | Format-List Owner, AccessToString; "
+               "net user patfixit-fleet")
+    raise
 finally:
     fleet.terminate()
     print("--- Fleet's log\n" + (work / "fleet.log").read_text()[-3000:])
