@@ -112,7 +112,7 @@ Update Fleet, then connect each server again with **Look and control**. That bri
 
 ## Step 6: Put it on your phone
 
-Your phone has to be on the same network or VPN, and trust the certificate.
+Your phone has to be on the same network or VPN, and trust the certificate. Away from home, [Twingate](docs/TWINGATE.md) works without an open port.
 
 - **iPhone:** open the address in Safari, then Share, Add to Home Screen.
 - **Android:** open it in Chrome, then the menu, Add to Home screen.
