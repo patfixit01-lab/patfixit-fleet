@@ -54,6 +54,21 @@ def test_services_that_fleet_or_the_server_needs_are_never_stopped(act, name):  
     assert "needs this service" in act(do="start", op=new_id(), action="service.stop", target=name)["error"]
 
 
+def test_a_stopped_service_stays_on_the_list(act):  # noqa: F811
+    """systemd forgets a stopped service that isn't enabled. It could never be started again from the page."""
+    fake = act.path / "bin" / "systemctl"
+    fake.write_text("""#!/bin/bash
+case "$1" in
+  list-units) echo "nginx.service loaded active running A web server"; echo "gone.service not-found inactive dead x" ;;
+  list-unit-files) printf '%s\\n' "nginx.service enabled enabled" "mine.service disabled enabled" \\
+      "getty@.service enabled enabled" "part.service static -" "off.service masked enabled" "dbus-x.service alias -" ;;
+esac
+""")
+    fake.chmod(0o755)
+    found = act(do="services")["services"]
+    assert [(u["name"], u["active"]) for u in found] == [("mine.service", "inactive"), ("nginx.service", "active")]
+
+
 def test_no_view_shows_environment_variables():
     whole = json.dumps(load("act").VIEWS)
     assert "{{json .Config}}" not in whole and "Env" not in whole and ".Args" not in whole and "Labels" not in whole
