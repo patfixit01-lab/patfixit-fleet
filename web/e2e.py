@@ -18,7 +18,10 @@ secrets: dict[str, str] = {}
 
 
 def watch(page):
-    page.on("console", lambda m: problems.append(m.text) if m.type == "error" and "status of 4" not in m.text else None)
+    # Chrome runs on the server here. It drops a request when Docker adds or removes a network, and the page asks again.
+    fine = ("status of 4", "net::ERR_NETWORK_CHANGED")
+    page.on("console", lambda m: problems.append(m.text)
+            if m.type == "error" and not any(f in m.text for f in fine) else None)
     page.on("pageerror", lambda e: problems.append(str(e)))
 
 
