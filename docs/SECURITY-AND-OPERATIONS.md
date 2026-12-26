@@ -73,7 +73,8 @@ Fleet lists services that listen on the network, by their open TCP ports (`ss`).
 
 | Command | Protection |
 |---|---|
-| `restore` | Checksum, key check, question, backup of the current state, all or nothing |
+| `restore` | Checksum, key check, question, a try in a separate database, backup of the current state, going back when it fails |
+| `install` (update) | Address and port check, question, backup, a copy of the database, going back when it fails |
 | `uninstall` | Question. Keeps the data |
 | `uninstall --delete-data` | You type `delete my data`. `--yes` is not enough |
 | `reset-user` | Question. Needs root on the server |

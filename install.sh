@@ -11,9 +11,12 @@ ENV_FILE=$DIR/fleet.env
 SECRETS=$DIR/secrets
 BACKUPS=$DIR/backups
 LOG=/var/log/patfixit-fleet.log
-YES=false; ADDRESS=""; ANY_OS=false; DELETE_DATA=false
+KEEP=$DIR/previous  # settings and certificates from before an update, only while it runs
+YES=false; ADDRESS=""; ANY_OS=false; DELETE_DATA=false; RESTORE=""
+STOPPED=false; WAS_RUNNING=false; OLD_VERSION=""
 
-say()  { printf '%s\n' "$*"; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+
+say()  { printf '%s\n' "$*" || true; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 die()  { printf 'ERROR: %s\n' "$*" >&2; printf '%s ERROR: %s\n' "$(date '+%F %T')" "$*" >> "$LOG" 2>/dev/null || true; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
@@ -84,15 +87,20 @@ install_docker() {
 choose_address() {
     local found=""
     if [[ -z $ADDRESS ]]; then
-        installed && { load; return; }
+        if installed; then
+            load
+            here "$ADDRESS" || die "This server doesn't have Fleet's address $ADDRESS any more. It has: $(ip -4 -o addr show scope global | awk '{sub("/.*","",$4); print $4}' | paste -sd ' '). Nothing was changed. Give it the old address again in your router. Or move Fleet: sudo ./install.sh install --address NEW-ADDRESS. After that every device has to trust a new certificate, and every server has to be connected again."
+            return
+        fi
         found=$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
         [[ -n $found ]] || die "Can't find this server's address. Give it with --address"
         ADDRESS=$found
     fi
     valid_ip "$ADDRESS" || die "'$ADDRESS' is not a valid IPv4 address"
     private_ip "$ADDRESS" || die "$ADDRESS is not a private address. Fleet is for your own network or a VPN, not the internet."
-    [[ $(ip -4 -o addr show) == *" $ADDRESS/"* ]] || die "This server doesn't have the address $ADDRESS"
+    here "$ADDRESS" || die "This server doesn't have the address $ADDRESS"
 }
+here() { [[ $(ip -4 -o addr show) == *" $1/"* ]]; }
 
 check_port() {
     local user
@@ -166,27 +174,148 @@ show_setup_code() {
     printf '\n  Setup code: %s\n  It makes the first admin and works for 24 hours. New one: sudo ./install.sh setup-code\n' "$code"
 }
 
+# ------------------------------------------------------- Going back when an update or a restore fails
+# While one runs, the database from before is kept as fleet_before. After going back, what the new version made of it is
+# kept as fleet_failed until the next update that works.
+sql() { compose exec -T db psql -U fleet -d postgres -v ON_ERROR_STOP=1 -qAtc "$1" </dev/null 2>> "$LOG"; }
+has_db() { [[ $(sql "SELECT 1 FROM pg_database WHERE datname = '$1'") == 1 ]]; }
+has_data() {  # no answer is not the same as no data: without a backup, an update stops
+    local found
+    found=$(compose exec -T db psql -U fleet -d fleet -v ON_ERROR_STOP=1 -qAtc "SELECT coalesce(to_regclass('public.users')::text, 'none')" </dev/null 2>> "$LOG") ||
+        die "Fleet's database doesn't answer, so there is no backup. Nothing was changed. See $LOG"
+    [[ $found == users ]]
+}
+free_db() { sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname LIKE 'fleet%'" > /dev/null; }
+copy_db() { free_db && sql "CREATE DATABASE fleet_before TEMPLATE fleet"; }
+use_db() {  # use_db NEW OLD -> NEW becomes Fleet's database, and the present one gets the name OLD. Both or none
+    free_db && sql "DROP DATABASE IF EXISTS $2" && sql "ALTER DATABASE fleet RENAME TO $2; ALTER DATABASE $1 RENAME TO fleet"
+}
+migrate() { compose run --rm -T --no-deps -e "FLEET_DB_NAME=$1" app alembic upgrade head </dev/null; }
+
+check_backup() {
+    [[ -r $1 ]] || die "Can't read $1"
+    [[ -r $1.sha256 ]] || die "$1.sha256 is missing, so the backup can't be checked"
+    (cd "$(dirname "$1")" && sha256sum -c --quiet "$(basename "$1").sha256") >/dev/null 2>&1 || die "The checksum is wrong: this backup is damaged"
+    [[ $1 == *-"$(key_id)".dump ]] || die "This backup belongs to another master key. Put the right one in $SECRETS/master_key first."
+    compose exec -T db pg_restore --list < "$1" >/dev/null 2>> "$LOG" || die "The backup is not readable"
+}
+
+stage() {  # stage FILE -> the backup as database fleet_restore, brought up to this version. Fleet goes on meanwhile
+    local out
+    say "Reading the backup..."
+    { sql "DROP DATABASE IF EXISTS fleet_restore" && sql "CREATE DATABASE fleet_restore TEMPLATE template0"; } || die "Can't make a database for the backup. See $LOG"
+    if ! compose exec -T db pg_restore -U fleet -d fleet_restore --no-owner --single-transaction --exit-on-error < "$1" >> "$LOG" 2>&1; then
+        sql "DROP DATABASE IF EXISTS fleet_restore" || true
+        die "The backup can't be read. Fleet was not changed. See $LOG"
+    fi
+    if ! out=$(migrate fleet_restore 2>&1); then
+        printf '%s\n' "$out" >> "$LOG"; sql "DROP DATABASE IF EXISTS fleet_restore" || true
+        [[ $out != *"Can't locate revision"* ]] || die "This backup is from a newer version of Fleet. Get that version first. Nothing was changed."
+        die "The backup can't be brought up to this version. Fleet was not changed. See $LOG"
+    fi
+}
+
+tidy_up() {  # before a new try: the last one may have been cut off, for example by a power failure
+    has_db fleet_before || return 0
+    if [[ $(compose ps app --format '{{.Health}}' 2>/dev/null) == healthy ]]; then
+        sql "DROP DATABASE fleet_before" || die "Can't remove the copy of the last update. See $LOG"
+        return 0
+    fi
+    say "The last update was cut off. Backing up what it left, then going back to the data from before it."
+    cmd_backup
+    use_db fleet_before fleet_failed || die "Can't go back to the data from before the last update. See $LOG"
+}
+
+begin() {  # from here on, every way out except finish leads to go_back
+    local f id
+    OLD_VERSION=$(sed -n 's/^FLEET_VERSION=//p' "$ENV_FILE")
+    running app && WAS_RUNNING=true
+    id=$(compose ps -aq app 2>/dev/null | head -1)
+    if [[ -n $id ]]; then id=$(docker inspect -f '{{.Image}}' "$id"); else id=patfixit-fleet:$OLD_VERSION; fi
+    docker image rm patfixit-fleet:previous >> "$LOG" 2>&1 || true
+    docker tag "$id" patfixit-fleet:previous >> "$LOG" 2>&1 || true
+    rm -rf -- "$KEEP"; install -d -m 700 "$KEEP"
+    for f in "$ENV_FILE" "$DIR/ca.crt" "$SECRETS/ca.key" "$SECRETS/tls.crt" "$SECRETS/tls.key"; do [[ ! -e $f ]] || cp -p "$f" "$KEEP/"; done
+    trap 'code=$?; go_back; exit "$code"' EXIT
+    trap '' HUP  # a lost SSH connection must not stop it halfway
+    trap 'exit 130' INT; trap 'exit 143' TERM
+}
+
+go_back() {
+    local good=true
+    trap - EXIT; trap '' INT TERM; set +e
+    if [[ $STOPPED == true ]]; then say "Going back to how it was before..."; compose stop app >> "$LOG" 2>&1; fi
+    [[ ! -e $KEEP/fleet.env ]] || cp -p "$KEEP/fleet.env" "$ENV_FILE"
+    [[ ! -e $KEEP/ca.crt ]] || cp -p "$KEEP/ca.crt" "$DIR/ca.crt"
+    local f; for f in ca.key tls.crt tls.key; do [[ ! -e $KEEP/$f ]] || cp -p "$KEEP/$f" "$SECRETS/$f"; done
+    docker tag patfixit-fleet:previous "patfixit-fleet:$OLD_VERSION" >> "$LOG" 2>&1
+    if [[ $STOPPED == true ]]; then
+        if has_db fleet_before; then use_db fleet_before fleet_failed || good=false; fi
+        # With wrong data the old version would only do harm.
+        if [[ $good == true && $WAS_RUNNING == true ]]; then
+            compose up -d --wait --wait-timeout 180 --no-build --force-recreate app >> "$LOG" 2>&1 </dev/null || good=false
+        fi
+        if [[ $good == false ]]; then
+            printf 'ERROR: %s\n' "Going back did not work either. Your data is safe: the last backup is in $BACKUPS. Everything is in $LOG" >&2
+        elif [[ $WAS_RUNNING == true ]]; then say "The version from before runs again, with its data."
+        else say "The data from before is back. Fleet was not running, so it was not started."; fi
+    else say "Fleet itself was not touched."; fi
+    rm -rf -- "$KEEP"
+}
+
+finish() {
+    trap - EXIT INT TERM HUP
+    rm -rf -- "$KEEP"
+    local d; for d in fleet_before fleet_failed fleet_restore; do
+        sql "DROP DATABASE IF EXISTS $d" || say "Warning: the database $d could not be removed. The next update tries again."
+    done
+}
+
+stop_app()  { STOPPED=true; run "Stopping Fleet" compose stop app; }
+start_app() {
+    # Recreated each time, so that new certificates are used as well.
+    run "Starting Fleet" compose up -d --wait --wait-timeout 180 --force-recreate app
+    curl -fsS --max-time 10 --cacert "$DIR/ca.crt" "https://$ADDRESS:$PORT/readyz" >> "$LOG" 2>&1 || die "Fleet runs but doesn't answer on https://$ADDRESS:$PORT. See $LOG"
+}
+
 cmd_install() {
-    local update=false; installed && update=true
+    local update=false data=false new; installed && update=true
     say "PatFixIt Fleet $([[ $update == true ]] && echo update || echo installation)"
+    [[ -z $RESTORE || $update == true ]] || die "Install Fleet first, then restore the backup."
     check_system
     choose_address
     say "Will use: https://$ADDRESS:$PORT, files in $DIR, one Docker project named patfixit-fleet"
     say "Will not change: firewall, SSH, router, or any other container"
+    if [[ $update == true && $ADDRESS != "$(sed -n 's/^FLEET_ADDRESS=//p' "$ENV_FILE")" ]]; then
+        say "THE ADDRESS CHANGES. Every device has to trust a new certificate, and every server has to be connected again."
+    fi
+    [[ -z $RESTORE ]] || say "This replaces all accounts, settings and the audit log with the state in $(basename "$RESTORE")."
     ask "Continue?"
     install_docker
     check_port
     if [[ $update == true ]]; then
-        local new=$ADDRESS; load
-        if running db; then cmd_backup; else say "Fleet is not running, so there is no backup before this update."; fi
+        new=$ADDRESS; load
+        if ! running db && docker volume inspect patfixit-fleet_db >/dev/null 2>&1; then
+            run "Starting the database, for a backup" compose up -d --wait --wait-timeout 120 db
+        fi
+        if docker volume inspect patfixit-fleet_db >/dev/null 2>&1 && has_data; then
+            data=true; [[ -z $RESTORE ]] || check_backup "$RESTORE"
+            tidy_up; cmd_backup; begin
+        else say "There is no data yet, so there is no backup before this update."; fi
         ADDRESS=$new
     fi
+    [[ -z $RESTORE || $data == true ]] || die "Fleet has no database yet. Install it first, then restore the backup."
     make_secrets; make_cert; write_env
     run "Checking the configuration" compose config --quiet
     run "Building Fleet (a few minutes the first time)" compose build --pull
-    # Recreated each time, so that new certificates are used as well.
-    run "Starting Fleet" compose up -d --wait --wait-timeout 180 --force-recreate app
-    curl -fsS --max-time 10 --cacert "$DIR/ca.crt" "https://$ADDRESS:$PORT/healthz" >> "$LOG" 2>&1 || die "Fleet runs but doesn't answer on https://$ADDRESS:$PORT. See: sudo ./install.sh logs"
+    if [[ $data == true ]]; then
+        if [[ -n $RESTORE ]]; then
+            stage "$RESTORE"; stop_app; run "Using the backup" use_db fleet_restore fleet_before
+        else stop_app; run "Keeping a copy of the database" copy_db; fi
+        run "Updating the database" migrate fleet
+    fi
+    start_app
+    [[ $data == false ]] || finish
     say "Fleet answers on https://$ADDRESS:$PORT"
     show_setup_code || true  # there is an admin already
     printf '\n  Open:        https://%s:%s\n  Certificate: %s (trust it on your devices, see the README)\n' "$ADDRESS" "$PORT" "$DIR/ca.crt"
@@ -221,20 +350,16 @@ cmd_backup() {
 cmd_restore() {
     local f=${1:-}; [[ -n $f ]] || { echo "Usage: sudo ./install.sh restore FILE" >&2; exit 2; }
     need_install
-    [[ -r $f ]] || die "Can't read $f"
-    [[ -r $f.sha256 ]] || die "$f.sha256 is missing, so the backup can't be checked"
-    (cd "$(dirname "$f")" && sha256sum -c --quiet "$(basename "$f").sha256") >/dev/null 2>&1 || die "The checksum is wrong: this backup is damaged"
-    [[ $f == *-"$(key_id)".dump ]] || die "This backup belongs to another master key. Put the right one in $SECRETS/master_key first."
-    compose exec -T db pg_restore --list < "$f" >/dev/null 2>> "$LOG" || die "The backup is not readable"
+    running db || die "Fleet's database is not running. Start it: sudo ./install.sh install"
+    check_backup "$f"
     say "This replaces all accounts, settings and the audit log with the state in $(basename "$f")."
     ask "Make a backup of the current state and then restore?"
+    tidy_up
+    stage "$f"  # Fleet goes on until the backup is known to work with this version
     cmd_backup
-    run "Stopping Fleet" compose stop app
-    if ! compose exec -T db pg_restore -U fleet -d fleet --clean --if-exists --no-owner --single-transaction --exit-on-error < "$f" >> "$LOG" 2>&1; then
-        compose start app >> "$LOG" 2>&1 || true
-        die "The restore failed and changed nothing. See $LOG"
-    fi
-    run "Starting Fleet" compose up -d --wait --wait-timeout 180
+    begin; stop_app
+    run "Using the backup" use_db fleet_restore fleet_before
+    start_app; finish
     say "Restored $(basename "$f")"
 }
 
@@ -245,7 +370,7 @@ cmd_uninstall() {
         local a=""; read -rp "Type 'delete my data' to go on: " a || true
         [[ $a == "delete my data" ]] || { say "Stopped. Nothing was deleted."; exit 3; }
         run "Removing Fleet and its data" compose down --volumes --remove-orphans
-        rm -rf -- "${DIR:?}/secrets" "${DIR:?}/backups" "$DIR/ca.crt" "$ENV_FILE"; rmdir "$DIR" 2>/dev/null || true
+        rm -rf -- "${DIR:?}/secrets" "${DIR:?}/backups" "${DIR:?}/previous" "$DIR/ca.crt" "$ENV_FILE"; rmdir "$DIR" 2>/dev/null || true
         say "Fleet and its data are gone. Docker itself was not touched."
     else
         ask "Stop and remove Fleet? Its data stays."
@@ -277,6 +402,7 @@ PatFixIt Fleet
 
 Options:
   --address IP       address to listen on (default: this server's own)
+  --restore FILE     with install: use the data in this backup. For going to another version and its data at once
   --yes              don't ask (never enough to delete data)
   --any-os           try on something other than Ubuntu 22.04, 24.04 or 26.04
   --delete-data      with uninstall: delete the data as well
@@ -291,6 +417,7 @@ main() {
             --any-os) ANY_OS=true ;;
             --delete-data) DELETE_DATA=true ;;
             --address) ADDRESS=${2:-}; [[ -n $ADDRESS ]] || { echo "--address needs an address" >&2; exit 2; }; shift ;;
+            --restore) RESTORE=${2:-}; [[ -n $RESTORE ]] || { echo "--restore needs a file" >&2; exit 2; }; shift ;;
             -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
             *) if [[ -z $cmd ]]; then cmd=$1; else args+=("$1"); fi ;;
         esac
