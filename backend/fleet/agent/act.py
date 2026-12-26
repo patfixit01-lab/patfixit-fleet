@@ -315,8 +315,8 @@ def services():
     files = output(["systemctl", "list-unit-files", "--type=service", "--no-legend", "--no-pager"]) or ""
     for line in files.splitlines():
         f = line.split()
-        if len(f) >= 2 and f[1] in ("enabled", "disabled", "static", "generated") and f[0] not in known and "@." not in f[0] \
-                and NAMES["service"].fullmatch(f[0]):
+        if len(f) >= 2 and f[1] in ("enabled", "disabled", "static", "generated") and f[0] not in known \
+                and "@." not in f[0] and NAMES["service"].fullmatch(f[0]):
             found.append({"name": f[0], "active": "inactive", "sub": "dead", "description": "",
                           "safe": not NEEDED.fullmatch(f[0])})
     return {"services": sorted(found, key=lambda u: u["name"])[:500]}
