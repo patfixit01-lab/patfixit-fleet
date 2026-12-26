@@ -66,7 +66,8 @@ esac
 """)
     fake.chmod(0o755)
     found = act(do="services")["services"]
-    assert [(u["name"], u["active"]) for u in found] == [("mine.service", "inactive"), ("nginx.service", "active")]
+    assert [(u["name"], u["active"]) for u in found] == [
+        ("mine.service", "inactive"), ("nginx.service", "active"), ("part.service", "inactive")]
 
 
 def test_no_view_shows_environment_variables():
