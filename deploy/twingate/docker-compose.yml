@@ -1,0 +1,8 @@
+# Twingate connector: reach Fleet from outside without an open port. See docs/TWINGATE.md
+services:
+  twingate:
+    image: twingate/connector:1
+    restart: always
+    env_file: .env # made by hand, never in Git
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
