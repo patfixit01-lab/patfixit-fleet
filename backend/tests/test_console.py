@@ -283,7 +283,7 @@ def test_asking_for_new_numbers_does_not_wait_after_failures(monkeypatch):
 
 def test_every_command_in_the_help_works(admin, told):
     for x in admin.call("GET", "/console").json():
-        console.read(x["command"].replace("NAME", "web"))
+        console.read(x["command"].replace("NAME", "web"), windows="Windows" in x["what"])
 
 
 def test_join_codes_can_be_cancelled(admin, join, db):  # noqa: F811

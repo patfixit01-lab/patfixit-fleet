@@ -25,7 +25,7 @@ from .db import get_engine
 from .models import Host, Operation
 from .poller import KeyChanged, Target, Trouble
 from .reports import AGENT_VERSION, clean
-from .servers import agent_of
+from .servers import agent_of, platform_of
 
 log = logging.getLogger("fleet.operations")
 router = APIRouter(prefix="/api/v1")
@@ -79,6 +79,9 @@ ACTIONS = {
                             ((0, "The server began to switch off. Fleet can't tell when it is safe to unplug."),)),
 }
 NEWER = ("service.start", "service.stop")  # servers with the first version of the program don't know these
+# Windows servers have no patfixit.sh. The same list as in agent/act.ps1.
+WINDOWS = ("container.start", "container.stop", "container.restart", "service.start", "service.stop",
+           "service.restart", "host.reboot", "host.poweroff")
 ENDED = ("succeeded", "failed", "unknown")
 # Good for many servers at once. Restarting or switching off all of them by mistake would be too easy.
 SEVERAL = ("apps.check", "apps.backup", "host.diagnose", "apps.update", "host.cleanup")
@@ -347,6 +350,11 @@ def controlled(db: Session, host_id: int, caller: Caller) -> Host:
     return h
 
 
+def suits(h: Host, action: str) -> None:
+    if platform_of(h) == "windows" and action not in WINDOWS:
+        raise problem(409, "not_on_windows", "This works on Linux servers only, not on Windows.")
+
+
 def newest(h: Host) -> None:
     if agent_of(h) < AGENT_VERSION:
         raise problem(409, "old_program", f"Fleet's program on {h.name} is older and doesn't know this. Connect the "
@@ -364,7 +372,8 @@ def show(op: Operation, output: bool = False) -> dict[str, Any]:
 @router.get("/actions")
 def actions(c: Reader) -> list[dict[str, Any]]:
     """What this caller may do."""
-    return [{"action": k, "label": a.label, "target": a.target, "code": a.code, "effect": a.effect}
+    return [{"action": k, "label": a.label, "target": a.target, "code": a.code, "effect": a.effect,
+             "windows": k in WINDOWS}
             for k, a in ACTIONS.items() if ROLES.index(c.role) >= ROLES.index(a.role) and not (c.token and a.code)]
 
 
@@ -401,6 +410,7 @@ def create(db: Session, h: Host, c: Caller, ip: str, action: str, target: str = 
 def start(host_id: int, body: NewOperation, c: Reader, request: Request, db: Db) -> dict[str, Any]:
     # The server first, so that a look-only server says so instead of asking for a code.
     h = controlled(db, host_id, c)
+    suits(h, body.action)
     allowed(body.action, body.target, c)
     if body.action in NEWER:
         newest(h)
@@ -421,8 +431,9 @@ def start_on_several(body: Several, c: Reader, request: Request, db: Db) -> list
     # Always the same order, so that two requests can't wait for each other.
     for place, host_id in enumerate(sorted(set(body.host_ids))):
         try:
-            answers.append(show(create(db, controlled(db, host_id, c), c, client_ip(request), body.action, batch=batch,
-                                       place=place)))
+            h = controlled(db, host_id, c)
+            suits(h, body.action)
+            answers.append(show(create(db, h, c, client_ip(request), body.action, batch=batch, place=place)))
         except HTTPException as e:
             detail: Any = e.detail
             answers.append({"host_id": host_id, "error": detail["message"]})
@@ -450,7 +461,9 @@ def operation(op_id: str, c: Reader, db: Db) -> dict[str, Any]:
 
 @router.get("/hosts/{host_id}/apps")
 def apps(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
-    t = poller.target_of(controlled(db, host_id, c))
+    h = controlled(db, host_id, c)
+    suits(h, "app.deploy")
+    t = poller.target_of(h)
     db.rollback()  # don't keep the database busy while the server thinks
     try:
         found = Apps.model_validate(ask_once(t, do="apps"))

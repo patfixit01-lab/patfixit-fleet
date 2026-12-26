@@ -30,6 +30,7 @@ class Disk(Strict):
 
 
 class HostReport(Strict):
+    platform: Annotated[str, Field(pattern="^(linux|windows)$")] = "linux"
     v: Annotated[int, Field(ge=1, le=1000)] = 1
     hostname: Text
     os: Text

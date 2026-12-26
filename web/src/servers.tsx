@@ -117,9 +117,10 @@ function AddServer() {
   const [join, setJoin] = useState<{ code: string; command: string; expires_at: string }>();
   const [bad, setBad] = useState("");
   const [control, setControl] = useState(true);
+  const [windows, setWindows] = useState(false);
   const { data, reload } = useLoad<Host[]>("/hosts", 3);
   const [known, setKnown] = useState<number[]>();
-  const make = async () => { try { setJoin(await api("POST", "/hosts/join-code", { control })); setBad(""); } catch (e) { setBad(message(e)); } };
+  const make = async () => { try { setJoin(await api("POST", "/hosts/join-code", { control, platform: windows ? "windows" : "linux" })); setBad(""); } catch (e) { setBad(message(e)); } };
   const cancel = async () => { try { await api("DELETE", "/hosts/join-code"); setJoin(undefined); setBad(""); } catch (e) { setBad(message(e)); } };
   useEffect(() => { if (data && !known) setKnown(data.filter((h) => h.status !== "waiting").map((h) => h.id)); }, [data, known]);
   const waiting = data?.filter((h) => h.status === "waiting") ?? [];
@@ -132,19 +133,26 @@ function AddServer() {
       {!join ? (
         <>
           <fieldset>
+            <legend>Which system does it run?</legend>
+            <label className="check"><input type="radio" name="system" checked={!windows} onChange={() => setWindows(false)} />
+              <span><strong>Linux</strong><small>With SSH and Python 3.9 or later.</small></span></label>
+            <label className="check"><input type="radio" name="system" checked={windows} onChange={() => setWindows(true)} />
+              <span><strong>Windows</strong><small>Server 2019 or later, Windows 10 or 11. Not a domain controller.</small></span></label>
+          </fieldset>
+          <fieldset>
             <legend>What may Fleet do on it?</legend>
             <label className="check"><input type="radio" name="control" checked={control} onChange={() => setControl(true)} />
-              <span><strong>Look and control</strong><small>Also start, stop and update containers and apps, back up, restart the server.
-                A fixed list of actions, run as root.</small></span></label>
+              <span><strong>Look and control</strong><small>{windows ? "Also start, stop and restart services and containers, and restart the server. A fixed list of actions."
+                : "Also start, stop and update containers and apps, back up, restart the server. A fixed list of actions, run as root."}</small></span></label>
             <label className="check"><input type="radio" name="control" checked={!control} onChange={() => setControl(false)} />
               <span><strong>Look only</strong><small>Load, memory, disk, services and containers. It can't change anything.</small></span></label>
           </fieldset>
-          <p>The server needs Linux, SSH and Python 3.9 or later, on the same network or VPN as Fleet.</p>
+          <p>It has to be on the same network or VPN as Fleet.{windows && " If Windows' own SSH server is off, the command switches it on and lets only Fleet in."}</p>
           <button className="primary" onClick={make}>Make a join code</button>
         </>
       ) : (
         <ol className="steps">
-          <li><h2>Run this on the server</h2><pre>{join.command}</pre><Copy text={join.command} /></li>
+          <li><h2>{windows ? "Run this on the server, in PowerShell as administrator" : "Run this on the server"}</h2><pre>{join.command}</pre><Copy text={join.command} /></li>
           <li><h2>Type this code when it asks</h2><p className="bigcode">{join.code}</p>
             <p className="dim">It works once, until {new Date(join.expires_at).toLocaleTimeString(undefined, { timeStyle: "short" })}.
               <button className="link inline" onClick={make}>Make a new code</button>
@@ -186,7 +194,7 @@ function Details({ id, admin, operator }: { id: number; admin: boolean; operator
       <ControlArea host={h}>
         {h.problems.length > 0 && <ul className="log">{h.problems.map((p) =>
           <li key={p.text} className={`problem single ${p.level}`}><span>{p.text}</span></li>)}</ul>}
-        <FailedServices names={s?.failed_services ?? []} />
+        <FailedServices names={s?.failed_services ?? []} windows={h.platform === "windows"} />
         {h.status === "blocked" && <p>If you installed this server again, that is normal: connect it again with "Add server". If you
           didn't, someone else may be answering at this address.</p>}
         {!h.online && h.seen_at && <p className="dim">These are old numbers, from {when(h.seen_at)}.</p>}
@@ -206,7 +214,8 @@ function Details({ id, admin, operator }: { id: number; admin: boolean; operator
                 <dt>System</dt><dd>{s.os}{s.model && `, ${s.model}`}</dd>
                 <dt>Kernel</dt><dd>{s.kernel}, {s.arch}</dd>
                 <dt>Up</dt><dd>{duration(s.uptime)}</dd>
-                <dt>Load</dt><dd>{s.load} on {s.cores} {s.cores === 1 ? "core" : "cores"}</dd>
+                {h.platform === "windows" ? <><dt>Processor</dt><dd>{s.cores} {s.cores === 1 ? "core" : "cores"}</dd></>
+                : <><dt>Load</dt><dd>{s.load} on {s.cores} {s.cores === 1 ? "core" : "cores"}</dd></>}
                 {s.temperature !== null && <><dt>Temperature</dt><dd>{Math.round(s.temperature)} °C</dd></>}
                 {s.rx !== null && s.tx !== null && <><dt>Network</dt><dd>{size(s.rx)}/s in, {size(s.tx)}/s out</dd></>}
               </dl>
@@ -233,7 +242,7 @@ function Details({ id, admin, operator }: { id: number; admin: boolean; operator
           <NameAndCustomer host={h} />
           <h2>Disconnect</h2>
           <p>Fleet forgets this server and its history. Then remove Fleet's access there:</p>
-          <pre>sudo /usr/local/lib/patfixit-fleet/remove</pre>
+          <pre>{h.platform === "windows" ? "powershell -ExecutionPolicy Bypass -File C:\\ProgramData\\patfixit-fleet\\remove.ps1" : "sudo /usr/local/lib/patfixit-fleet/remove"}</pre>
           {ask ? <button className="danger" onClick={remove}>Really remove {h.name}</button> : <button onClick={() => setAsk(true)}>Remove from Fleet</button>}
         </>
       )}

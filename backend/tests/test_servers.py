@@ -228,6 +228,34 @@ def test_slow_and_endless_answers_are_cut_off():
     asyncio.run(go())
 
 
+def test_an_answer_before_the_question_is_complete_still_counts():
+    """Programs on Linux never read their input. Many of them are done before Fleet has written it."""
+    async def quick(process):
+        process.stdout.write(b"{}")
+        process.exit(0)
+
+    async def go():
+        client = asyncssh.generate_private_key("ssh-ed25519")
+        c = await connect(target(await serve(quick, client), client))
+        real = c.create_process
+
+        def late(*a, **kw):
+            manager = real(*a, **kw)
+
+            class Slow:
+                async def __aenter__(self):
+                    process = await manager.__aenter__()
+                    await process.wait_closed()
+                    return process
+
+                async def __aexit__(self, *e):
+                    return await manager.__aexit__(*e)
+            return Slow()
+        c.create_process = late
+        assert await ask(c, "host", 5) == b"{}"
+    asyncio.run(go())
+
+
 @pytest.mark.parametrize("answer", [b"", b"hello", b"[]", b"{}", json.dumps(report(cores=0)).encode(),
                                     json.dumps(report(load="NaN")).encode(),
                                     json.dumps(report(memory_total=-1)).encode(),

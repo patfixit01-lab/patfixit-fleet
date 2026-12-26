@@ -6,10 +6,11 @@ import re
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import asyncssh
 from cryptography import x509
+from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse
@@ -51,6 +52,7 @@ class HostChange(BaseModel):
 
 class NewCode(BaseModel):
     control: bool = False
+    platform: Literal["linux", "windows"] = "linux"
 
 
 @lru_cache
@@ -84,6 +86,29 @@ def join_script() -> PlainTextResponse:
     return PlainTextResponse(script.replace("@COLLECT@", (AGENT / "collect.py").read_text().rstrip()))
 
 
+@lru_cache
+def windows_script() -> str:
+    cert = x509.load_pem_x509_certificate(get_settings().tls_cert.read_bytes())
+    script = (AGENT / "join.ps1").read_text().replace("@ADDRESS@", get_settings().allowed_hosts[0])
+    script = script.replace("@CERTIFICATE@", cert.fingerprint(SHA256()).hex().upper())
+    for mark, name in (("@GATE@", "gate.ps1"), ("@ACT@", "act.ps1")):
+        script = script.replace(mark, (AGENT / name).read_text().rstrip())
+    return script
+
+
+@public.get("/join.ps1", include_in_schema=False)
+def join_script_windows() -> PlainTextResponse:
+    """Holds no secret. The command that downloads it knows its hash, so nobody can answer in Fleet's place."""
+    return PlainTextResponse(windows_script())
+
+
+def windows_command(address: str, control: bool) -> str:
+    wanted = hashlib.sha256(windows_script().encode()).hexdigest().upper()
+    return (f"$f = \"$env:TEMP\\fleet-join.ps1\"; curl.exe -fsSk https://{address}:7777/join.ps1 -o $f; "
+            f"if ((Get-FileHash $f).Hash -eq '{wanted}') {{ powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f"
+            f"{' -Control' if control else ''} }} else {{ 'This is not the file from Fleet. Nothing was run.' }}")
+
+
 @router.post("/hosts/join-code", status_code=201)
 def make_join_code(s: Admin, request: Request, db: Db, body: NewCode | None = None) -> dict[str, Any]:
     code, expires = new_code(), now() + timedelta(minutes=10)
@@ -94,6 +119,8 @@ def make_join_code(s: Admin, request: Request, db: Db, body: NewCode | None = No
     address = get_settings().allowed_hosts[0]
     command = (f"curl -fsSk --pinnedpubkey '{certificate_pin()}' https://{address}:7777/join.sh -o fleet-join.sh"
                " && sudo bash fleet-join.sh" + (" --control" if body and body.control else ""))
+    if body and body.platform == "windows":
+        command = windows_command(address, body.control)
     return {"code": code, "command": command, "expires_at": expires}
 
 
@@ -152,6 +179,10 @@ def agent_of(h: Host) -> int:
     return int((h.system or {}).get("agent", 1))
 
 
+def platform_of(h: Host) -> str:
+    return str((h.system or {}).get("platform", "linux"))
+
+
 def is_online(h: Host) -> bool:
     return h.status == "active" and h.seen_at is not None and now() - h.seen_at < OFFLINE_AFTER
 
@@ -204,7 +235,8 @@ def show(h: Host, admin: bool, details: bool = False) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": h.id, "name": h.name, "address": h.address, "status": h.status, "online": online, "seen_at": h.seen_at,
         "error": h.error, "control": h.control,
-        "agent": agent_of(h) if h.system else None, "customer": h.customer, "problems": problems(h, online),
+        "agent": agent_of(h) if h.system else None, "platform": platform_of(h),
+        "customer": h.customer, "problems": problems(h, online),
         "system": h.system,
         "docker": (h.containers or {}).get("docker"), "containers_total": len(listed) if h.containers else None,
         "containers_running": sum(c["state"] == "running" for c in listed) if h.containers else None,
@@ -242,7 +274,7 @@ def running(c: Reader, db: Db) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     for h in db.scalars(select(Host).where(Host.status == "active").order_by(Host.name, Host.id)):
         of = {"host_id": h.id, "host": h.name, "address": h.address, "customer": h.customer, "control": h.control,
-              "online": is_online(h), "agent": agent_of(h)}
+              "online": is_online(h), "agent": agent_of(h), "platform": platform_of(h)}
         known = h.containers or {}
         found += [of | x | {"kind": "container"} for x in known.get("containers", [])]
         found += [of | {"kind": "service", "name": x["name"], "image": x["description"], "state": "running",

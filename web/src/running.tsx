@@ -48,7 +48,7 @@ export function CommandCenter() {
       {ready.length > 0 && <CommandLine hosts={ready} ask={ask} />}
       {asked && <Question {...asked} close={() => setAsked(undefined)} started={started} />}
       {shown && <Live key={shown} id={shown} jump close={() => setShown(undefined)} ended={ended} />}
-      {ready.length > 1 && many.length > 0 && (
+      {ready.filter((h) => h.platform !== "windows").length > 1 && many.length > 0 && (
         <>
           <h2>On many servers</h2>
           <section className="control" aria-label="On many servers">{many.map((a) => <a key={a.action} className="button" href={`#command/${a.action}`}>{a.label}</a>)}</section>
