@@ -1,0 +1,64 @@
+# Started by install.sh, which fills in the values. Secrets are files, never environment values.
+name: patfixit-fleet
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+services:
+  app:
+    image: patfixit-fleet:${FLEET_VERSION:?run install.sh}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    ports:
+      - "${FLEET_ADDRESS:?run install.sh}:7777:7777"
+    environment:
+      FLEET_ALLOWED_HOSTS: ${FLEET_ADDRESS}
+      FLEET_DB_PASSWORD_FILE: /run/secrets/db_password
+      FLEET_MASTER_KEY_FILE: /run/secrets/master_key
+    secrets: [db_password, master_key, tls_cert, tls_key]
+    networks: [front, back]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 200
+    logging: *logging
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: fleet
+      POSTGRES_DB: fleet
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes: ["db:/var/lib/postgresql/data"]
+    networks: [back]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "fleet", "-d", "fleet", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+networks:
+  front:
+  back:
+    internal: true # the database can't reach the network, and nothing outside can reach it
+
+volumes:
+  db:
+
+secrets:
+  db_password: { file: "${FLEET_DIR:?run install.sh}/secrets/db_password" }
+  master_key: { file: "${FLEET_DIR}/secrets/master_key" }
+  tls_cert: { file: "${FLEET_DIR}/secrets/tls.crt" }
+  tls_key: { file: "${FLEET_DIR}/secrets/tls.key" }

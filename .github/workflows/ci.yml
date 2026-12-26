@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Shell scripts
+        run: shellcheck install.sh deploy/*.sh tools/*.sh
+      - name: Backend tools
+        run: python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q --require-hashes -r backend/requirements-dev.lock
+      - name: Lint and types
+        working-directory: backend
+        run: /tmp/venv/bin/ruff check . && /tmp/venv/bin/mypy
+      - name: Backend tests on PostgreSQL
+        working-directory: backend
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createuser --superuser "$USER"
+          createdb fleet_test
+          FLEET_TEST_DATABASE_URL="postgresql+psycopg:///fleet_test" /tmp/venv/bin/python -m pytest -q
+      - name: Web app
+        working-directory: web
+        run: npm ci && npm run build && npm audit --audit-level=high
+      - name: Known flaws in Python packages
+        run: pipx run pip-audit --require-hashes --disable-pip -r backend/requirements.lock
+
+  install:
+    # A fresh Ubuntu 24.04 machine. Docker is removed first, so the installer has to do everything.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Remove Docker
+        run: |
+          sudo systemctl stop docker docker.socket containerd
+          sudo apt-get purge -y -qq '^docker-.*' '^containerd.*' '^moby-.*' > /dev/null
+          sudo rm -rf /var/lib/docker /var/lib/containerd /usr/libexec/docker /usr/local/lib/docker ~/.docker
+          hash -r; if command -v docker; then sudo rm -f "$(command -v docker)"; fi
+      - name: Install, twice, and use it
+        run: bash deploy/test-install.sh
+      - name: Screenshots
+        if: always()
+        run: ls -l /tmp/shots || true
+      - name: Logs
+        if: failure()
+        run: sudo tail -n 80 /var/log/patfixit-fleet.log; sudo ./install.sh logs || true

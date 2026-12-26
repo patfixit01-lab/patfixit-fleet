@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Tests install.sh on a THROWAWAY Ubuntu 24.04 machine. It installs and deletes Fleet with all its data.
+# Used by CI. Needs sudo, python3-venv and Google Chrome.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ ${CI:-} == true ]] || { echo "This deletes Fleet and its data. To run it on a test machine: CI=true $0" >&2; exit 2; }
+
+DIR=/opt/patfixit-fleet
+step() { printf '\n=== %s\n' "$*"; }
+fail() { echo "FAILED: $*" >&2; exit 1; }
+refuses() { if "$@" > /tmp/out 2>&1; then cat /tmp/out; fail "this should have been refused: $*"; fi; }
+sums() { sudo sha256sum $DIR/ca.crt $DIR/secrets/*; }
+
+step "Refused before anything is changed"
+refuses sudo ./install.sh install --yes --address 8.8.8.8
+refuses sudo ./install.sh install --yes --address 192.168.255.254
+sudo python3 -m http.server 7777 --bind 127.0.0.1 > /dev/null 2>&1 & sleep 2
+if command -v docker; then refuses sudo ./install.sh install --yes; grep -q "in use" /tmp/out || fail "no message about the port"; fi
+sudo pkill -f 'http.server 7777'; wait || true
+
+step "A no stops it"
+code=0; echo n | sudo ./install.sh install || code=$?
+[[ $code == 3 ]] || fail "exit code $code instead of 3"
+[[ ! -e $DIR ]] || fail "$DIR exists after a no"
+
+step "Install"
+ufw_before=$(sudo ufw status 2>&1 || true)
+sudo ./install.sh install --yes | tee /tmp/install.txt
+setup=$(sed -n 's/^ *Setup code: //p' /tmp/install.txt); [[ -n $setup ]] || fail "no setup code"
+ip=$(sudo sed -n 's/^FLEET_ADDRESS=//p' $DIR/fleet.env); url=https://$ip:7777
+sudo cp $DIR/ca.crt /tmp/ca.crt; sudo chmod 644 /tmp/ca.crt
+curl -fsS --cacert /tmp/ca.crt "$url/healthz"; echo
+sudo grep -qF "$setup" /var/log/patfixit-fleet.log && fail "the setup code is in the log"
+[[ $(sudo ss -Hltn 'sport = :7777' | awk '{print $4}') == "$ip:7777" ]] || fail "listens on more than $ip"
+[[ -z $(sudo ss -Hltn 'sport = :5432') ]] || fail "the database is reachable"
+inspect=$(sudo docker inspect patfixit-fleet-app-1 patfixit-fleet-db-1)
+for f in db_password master_key; do if [[ $inspect == *"$(sudo cat $DIR/secrets/$f)"* ]]; then fail "$f shows in docker inspect"; fi; done
+[[ $(sudo docker exec patfixit-fleet-app-1 id -u) == 10001 ]] || fail "the app runs as another user"
+sudo -u nobody ls $DIR/secrets 2>/dev/null && fail "other users can read the secrets"
+
+step "Use it in a browser"
+python3 -m venv /tmp/e2e && /tmp/e2e/bin/pip install -q playwright pyotp
+mkdir -p /tmp/shots; /tmp/e2e/bin/python web/e2e.py "$url" "$setup" /tmp/shots
+
+step "Back up, change, restore"
+sudo ./install.sh backup
+dump=$(sudo find $DIR/backups -name '*.dump' | sort | tail -1)
+sql() { sudo docker exec patfixit-fleet-db-1 psql -U fleet -d fleet -Atc "$1"; }
+before=$(sql "SELECT count(*) FROM users")
+sql "INSERT INTO users (username, password_hash, role, status, totp_confirmed, totp_last_step) VALUES ('extra','x','viewer','pending',false,0)" > /dev/null
+sudo cp "$dump" /tmp/bad.dump; sudo cp "$dump.sha256" /tmp/bad.dump.sha256
+refuses sudo ./install.sh restore --yes /tmp/bad.dump
+sudo ./install.sh restore --yes "$dump"
+[[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the restore did not bring back the old state"
+
+step "Run the installer again: keeps keys and data, makes a backup first"
+old=$(sums); backups=$(sudo find $DIR/backups -name '*.dump' | wc -l)
+sudo ./install.sh install --yes | tee /tmp/again.txt
+[[ $(sums) == "$old" ]] || fail "keys or certificates changed"
+[[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "accounts are gone"
+(( $(sudo find $DIR/backups -name '*.dump' | wc -l) == backups + 1 )) || fail "no backup before the update"
+grep -q "Setup code" /tmp/again.txt && fail "a setup code although there is an admin"
+
+step "Status, reset, setup code"
+sudo ./install.sh status
+[[ $(sudo ./install.sh reset-user boss --yes) == *"New password"* ]] || fail "no new password"
+refuses sudo ./install.sh reset-user nobody-here --yes
+refuses sudo ./install.sh setup-code
+
+step "Remove, keep data, come back"
+sudo ./install.sh uninstall --yes
+[[ -z $(sudo docker ps -aq --filter name=patfixit-fleet) ]] || fail "containers are still there"
+sudo ./install.sh install --yes > /dev/null
+[[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "accounts are gone after coming back"
+
+step "Deleting data needs the exact words, --yes is not enough"
+refuses sudo ./install.sh uninstall --delete-data --yes < /dev/null
+sudo docker volume inspect patfixit-fleet_db > /dev/null || fail "the data was deleted without the words"
+echo "delete my data" | sudo ./install.sh uninstall --delete-data
+sudo docker volume inspect patfixit-fleet_db > /dev/null 2>&1 && fail "the volume is still there"
+[[ ! -e $DIR ]] || fail "$DIR is still there"
+[[ $(sudo ufw status 2>&1 || true) == "$ufw_before" ]] || fail "the firewall changed"
+echo; echo "Installer test passed"
