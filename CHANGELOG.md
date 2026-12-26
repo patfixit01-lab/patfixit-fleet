@@ -3,6 +3,7 @@
 ## Unreleased: 0.3.1
 
 ### Added
+- Control buttons on the overview, a "Fix" button beside each problem, and a clear note for servers that Fleet can only look at.
 - Ubuntu 22.04 is supported and tested. An existing installation is never refused an update because of its system.
 
 ### Changed

@@ -101,7 +101,7 @@ The first numbers appear after a few seconds, containers within a minute. Apps t
 
 ### Already connected with version 0.2?
 
-Update Fleet, then connect each server again with **Look and control**. Its name, customer and history stay.
+Update Fleet, then connect each server again with **Look and control**. Its customer and history stay; a name you changed goes back to the host name.
 
 **To disconnect:** remove the server in Fleet, then run `sudo /usr/local/lib/patfixit-fleet/remove` on it.
 

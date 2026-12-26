@@ -121,7 +121,7 @@ progress.warn::-moz-progress-bar { background: var(--accent); }
 progress.bad::-webkit-progress-value { background: var(--bad); }
 progress.bad::-moz-progress-bar { background: var(--bad); }
 
-.log li.problem { grid-template-columns: 11rem 1fr; }
+.log li.problem { grid-template-columns: 11rem 1fr auto; align-items: center; }
 .log li.problem.single { grid-template-columns: 1fr; }
 .problem.critical span { color: var(--bad); }
 .problem.warning span { color: var(--accent); }
@@ -154,13 +154,16 @@ dd { margin: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
   nav a[href="#servers"] { padding: 0 .2rem; }
-  .log li.problem { grid-template-columns: 1fr; }
+  .log li.problem { grid-template-columns: 1fr auto; }
+  .log li.problem > a:first-child { grid-column: 1 / -1; }
+  .log li.problem.single { grid-template-columns: 1fr; }
   .containers li { grid-template-columns: minmax(0, 1fr) auto; }
   .containers .numbers { grid-column: 1 / -1; text-align: left; }
   .bigcode { font-size: 1.25rem; }
 }
 
 /* Control */
+.notice.warn > span { flex: 1 1 16rem; }
 .control { display: flex; flex-wrap: wrap; gap: .6rem; margin: 0 0 1.25rem; }
 .log + .control { margin-top: .75rem; }
 .live { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.1rem; margin: 0 0 1.5rem; }
@@ -194,7 +197,7 @@ fieldset small { display: block; }
 
 @media (max-width: 640px) {
   nav a, nav a[href="#servers"] { font-size: .78rem; text-align: center; line-height: 1.2; min-width: 0; }
-  .control button { flex: 1 1 45%; }
+  .control button, .control .button { flex: 1 1 45%; }
 }
 
 h3 { font-size: 1rem; margin: 0; }

@@ -69,7 +69,7 @@ function App() {
       <main key={shown + detail}>
         {shown === "overview" && <OverviewPage me={me} />}
         {shown === "servers" && <ServersPage me={me} detail={detail} />}
-        {shown === "command" && <CommandCenter />}
+        {shown === "command" && <CommandCenter start={detail} />}
         {shown === "activity" && <ActivityPage detail={detail} />}
         {shown === "users" && <UsersPage />}
         {shown === "audit" && <AuditPage />}

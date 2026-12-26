@@ -14,22 +14,25 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
   const [asked, setAsked] = useState<{ action: Action; target: string }>();
   const [shown, setShown] = useState<string>();
   const [mine, setMine] = useState<string>();  // started here: scroll to its result
+  const [going, setGoing] = useState(false);  // started here and not ended yet. The list below knows that only later
   const usable = host.control && host.status === "active";
   const running = recent.data?.find((o) => o.status === "queued" || o.status === "running");
+  const busy = going || !!running;
   // An action that someone else started shows up here as well.
   useEffect(() => { if (running) setShown((s) => s ?? running.id); }, [running]);
   const can = (name: string) => (usable ? actions?.find((a) => a.action === name) : undefined);
   const general = usable ? actions?.filter((a) => !a.target) ?? [] : [];
   const reload = recent.reload;
-  const started = useCallback((id: string) => { setAsked(undefined); setMine(id); setShown(id); void reload(); }, [reload]);
+  const ended = useCallback(async () => { await reload(); setGoing(false); }, [reload]);
+  const started = useCallback((id: string) => { setAsked(undefined); setGoing(true); setMine(id); setShown(id); void reload(); }, [reload]);
   return (
-    <Context.Provider value={{ can, busy: !!running, ask: (name, target = "") => {
+    <Context.Provider value={{ can, busy, ask: (name, target = "") => {
       const action = can(name);
       if (action) setAsked({ action, target });
     } }}>
       {general.length > 0 && (
         <section className="control" aria-label="Control">
-          {general.map((a) => <button key={a.action} className={a.action === "host.poweroff" ? "danger" : ""} disabled={!!running}
+          {general.map((a) => <button key={a.action} className={a.action === "host.poweroff" ? "danger" : ""} disabled={busy}
             onClick={() => setAsked({ action: a, target: "" })}>{a.label}</button>)}
         </section>
       )}
@@ -37,7 +40,7 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
         <Notice kind="warn">Fleet can only look at this server. To control it, use "Add server" again and choose "Look and control".</Notice>
       )}
       {asked && <Question host={host} {...asked} close={() => setAsked(undefined)} started={started} />}
-      {shown && <Live key={shown} id={shown} jump={shown === mine} close={() => setShown(undefined)} ended={reload} />}
+      {shown && <Live key={shown} id={shown} jump={shown === mine} close={() => setShown(undefined)} ended={ended} />}
       {children}
     </Context.Provider>
   );
