@@ -120,6 +120,7 @@ def lose_and_find_again(page):
     """The SSH server is gone for a while. Fleet notices, and comes back alone."""
     def sudo(*command):
         subprocess.run(["sudo", *command], check=False)
+    before = len(problems)
     sudo("systemctl", "stop", "ssh.socket", "ssh.service")
     sudo("pkill", "-KILL", "-u", "patfixit-fleet")
     page.get_by_role("link", name="Servers", exact=True).click()
@@ -128,6 +129,8 @@ def lose_and_find_again(page):
     expect(page.locator(".notice.warn")).to_contain_text("doesn't answer")
     sudo("systemctl", "start", "ssh.service")
     expect(page.get_by_label("Command", exact=True)).to_be_visible(timeout=120000)
+    # While SSH is off, "no answer from the server" is the right answer. Nothing else is.
+    problems[before:] = [p for p in problems[before:] if "status of 502" not in p]
     page.get_by_role("link", name="Servers", exact=True).click()
     page.locator(".host").click()
 
