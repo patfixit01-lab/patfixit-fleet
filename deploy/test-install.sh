@@ -87,6 +87,76 @@ sudo ./install.sh install --yes | tee /tmp/again.txt
 (( $(sudo find $DIR/backups -name '*.dump' | wc -l) == backups + 1 )) || fail "no backup before the update"
 grep -q "Setup code" /tmp/again.txt && fail "a setup code although there is an admin"
 
+step "Restore a backup from before a change of the database"
+dc() { sudo docker compose --env-file $DIR/fleet.env -f deploy/docker-compose.yml "$@"; }
+image() { sudo docker inspect -f '{{.Image}}' patfixit-fleet-app-1; }
+databases() { sql "SELECT string_agg(datname, ' ' ORDER BY datname) FROM pg_database WHERE datname LIKE 'fleet%'"; }
+version=$(sql "SELECT version_num FROM alembic_version")
+dc stop app; dc run --rm -T --no-deps app alembic downgrade -1
+older=$(sql "SELECT version_num FROM alembic_version"); [[ $older != "$version" ]] || fail "the database is not older"
+sudo ./install.sh backup; old_dump=$(sudo find $DIR/backups -name '*.dump' | sort | tail -1)
+dc up -d --wait app
+[[ $(sql "SELECT version_num FROM alembic_version") == "$version" ]] || fail "the database was not updated"
+sudo ./install.sh restore --yes "$old_dump"
+[[ $(sql "SELECT version_num FROM alembic_version") == "$version" ]] || fail "the restored database is too old"
+[[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "accounts are gone after restoring an older backup"
+curl -fsS --cacert /tmp/ca.crt "$url/readyz"; echo
+
+step "A backup from a newer version is refused, and Fleet goes on"
+sql "UPDATE alembic_version SET version_num = '9999'" > /dev/null
+sleep 1; sudo ./install.sh backup; newer=$(sudo find $DIR/backups -name '*.dump' | sort | tail -1)
+sql "UPDATE alembic_version SET version_num = '$version'" > /dev/null
+started=$(sudo docker inspect -f '{{.State.StartedAt}}' patfixit-fleet-app-1)
+refuses sudo ./install.sh restore --yes "$newer"; grep -qi "newer version" /tmp/out || fail "no reason given"
+[[ $(sudo docker inspect -f '{{.State.StartedAt}}' patfixit-fleet-app-1) == "$started" ]] || fail "Fleet was stopped for a backup that can't be used"
+sudo rm -f "$newer" "$newer.sha256"
+
+step "An update without the address changes nothing"
+container=$(sudo docker inspect -f '{{.Id}}' patfixit-fleet-app-1); old=$(sums)
+sudo sed -i 's/^FLEET_ADDRESS=.*/FLEET_ADDRESS=192.168.255.254/' $DIR/fleet.env
+refuses sudo ./install.sh install --yes; grep -q "192.168.255.254" /tmp/out || fail "the address is not named"
+sudo sed -i "s/^FLEET_ADDRESS=.*/FLEET_ADDRESS=$ip/" $DIR/fleet.env
+[[ $(sudo docker inspect -f '{{.Id}} {{.State.Running}}' patfixit-fleet-app-1) == "$container true" ]] || fail "the running Fleet was touched"
+[[ $(sums) == "$old" ]] || fail "keys or certificates changed"
+
+goes_back() {  # goes_back WHAT -> the update fails, and the version from before runs with its data
+    local was; was=$(image); users=$(sql "SELECT count(*) FROM users")
+    refuses sudo ./install.sh install --yes; cat /tmp/out
+    [[ $(image) == "$was" ]] || fail "$1: another version runs now"
+    [[ $(sql "SELECT version_num FROM alembic_version") == "$version" ]] || fail "$1: the database is still the new one"
+    [[ -z $(sql "SELECT to_regclass('half_done')") ]] || fail "$1: changes of the new version stayed"
+    [[ $(sql "SELECT count(*) FROM users") == "$users" ]] || fail "$1: accounts are gone"
+    [[ $(sums) == "$old" ]] || fail "$1: keys or certificates changed"
+    curl -fsS --max-time 10 --cacert /tmp/ca.crt "$url/readyz" || fail "$1: Fleet doesn't answer"; echo
+}
+bad=backend/migrations/versions/9999_test.py
+migration() { printf '%s\n' 'from alembic import op' '' 'revision = "9999"' "down_revision = \"$version\"" '' '' 'def upgrade() -> None:' "    $1" '' '' 'def downgrade() -> None:' '    pass' > $bad; }
+
+step "An update whose database change fails goes back"
+migration 'raise RuntimeError("test")'
+goes_back "database change"
+
+step "An update that changes the database and then doesn't start goes back"
+migration 'op.execute("CREATE TABLE half_done (x int)")'
+cp backend/fleet/main.py /tmp/main.py; echo 'raise RuntimeError("test")' >> backend/fleet/main.py
+goes_back "start"
+cp /tmp/main.py backend/fleet/main.py; rm $bad
+
+step "An update that was cut off goes back at the next run"
+sudo docker stop patfixit-fleet-app-1 > /dev/null
+sudo docker exec patfixit-fleet-db-1 psql -U fleet -d postgres -qc "CREATE DATABASE fleet_before TEMPLATE fleet"
+sql "CREATE TABLE half_done (x int)" > /dev/null
+sudo ./install.sh install --yes
+[[ -z $(sql "SELECT to_regclass('half_done')") ]] || fail "the half-changed database is still used"
+
+step "The next good update works, and going to a backup with it"
+sudo ./install.sh install --yes > /dev/null
+[[ $(databases) == "fleet" ]] || fail "databases were left: $(databases)"
+sql "INSERT INTO users (username, password_hash, role, status, totp_confirmed, totp_last_step) VALUES ('extra','x','viewer','pending',false,0)" > /dev/null
+sudo ./install.sh install --yes --restore "$old_dump"
+[[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the backup was not used"
+[[ $(sums) == "$old" ]] || fail "keys or certificates changed"
+
 step "Status, reset, setup code"
 sudo ./install.sh status
 [[ $(sudo ./install.sh reset-user boss --yes) == *"New password"* ]] || fail "no new password"
