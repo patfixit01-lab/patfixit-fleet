@@ -3,14 +3,16 @@ import { createRoot } from "react-dom/client";
 import { api, ApiError, type Me, whenLoggedOut } from "./api";
 import { Login, OneTimeCode, Register, Setup } from "./login";
 import { AccountPage, AuditPage, OverviewPage, UsersPage } from "./pages";
+import { ServersPage } from "./servers";
 import { message, Notice } from "./ui";
 import "./style.css";
 
 type Theme = "dark" | "light";
 const savedTheme = (): Theme => { try { return localStorage.getItem("theme") === "light" ? "light" : "dark"; } catch { return "dark"; } };
-const PAGES = { overview: "Overview", users: "Users", audit: "Audit log", account: "Account" };
+const PAGES = { overview: "Overview", servers: "Servers", users: "Users", audit: "Audit log", account: "Account" };
 type Page = keyof typeof PAGES;
-const pageFromUrl = (): Page => { const p = location.hash.slice(1); return p in PAGES ? (p as Page) : "overview"; };
+const pageFromUrl = (): Page => { const p = location.hash.slice(1).split("/")[0]!; return p in PAGES ? (p as Page) : "overview"; };
+const detailFromUrl = () => location.hash.split("/")[1] ?? "";
 
 function App() {
   const [state, setState] = useState<{ setup_needed: boolean; signup: boolean }>();
@@ -18,6 +20,7 @@ function App() {
   const [registering, setRegistering] = useState(false);
   const [error, setError] = useState("");
   const [page, setPage] = useState<Page>(pageFromUrl);
+  const [detail, setDetail] = useState(detailFromUrl);
   const [theme, setTheme] = useState<Theme>(savedTheme);
 
   const load = useCallback(async () => {
@@ -29,7 +32,7 @@ function App() {
   }, []);
   useEffect(() => { whenLoggedOut(() => setMe(undefined)); void load(); }, [load]);
   useEffect(() => {
-    const f = () => setPage(pageFromUrl());
+    const f = () => { setPage(pageFromUrl()); setDetail(detailFromUrl()); scrollTo(0, 0); };
     addEventListener("hashchange", f);
     return () => removeEventListener("hashchange", f);
   }, []);
@@ -61,8 +64,9 @@ function App() {
         <nav aria-label="Main">{pages.map((p) => <a key={p} href={`#${p}`} aria-current={p === shown ? "page" : undefined}>{PAGES[p]}</a>)}</nav>
         <button className="link" onClick={logout}>Log out</button>
       </header>
-      <main key={shown}>
-        {shown === "overview" && <OverviewPage me={me} go={(p) => { location.hash = p; }} />}
+      <main key={shown + detail}>
+        {shown === "overview" && <OverviewPage me={me} />}
+        {shown === "servers" && <ServersPage me={me} detail={detail} />}
         {shown === "users" && <UsersPage />}
         {shown === "audit" && <AuditPage />}
         {shown === "account" && <AccountPage me={me} theme={

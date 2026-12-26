@@ -1,50 +1,75 @@
 import { type ReactNode, useState } from "react";
-import { api, type Device, type Entry, type Me, type Overview, type Role, type User } from "./api";
+import { api, type Device, type Entry, type Host, type Me, type Overview, type Role, type User } from "./api";
+import { HostGrid } from "./servers";
 import { Field, Form, message, Notice, useLoad, when } from "./ui";
 
 const ROLE_HELP: Record<Role, string> = { viewer: "can look", operator: "can run approved actions", admin: "can do everything" };
 
-function Tile({ label, value, note }: { label: string; value: number | null | undefined; note: string }) {
-  const known = typeof value === "number";
+function Tile({ label, value, note, tone = "" }: { label: string; value: string | null; note: string; tone?: string }) {
   return (
     <div className="tile">
       <span>{label}</span>
-      <strong className={known ? "" : "unknown"}>{known ? value : "Not connected"}</strong>
+      <strong className={value === null ? "unknown" : tone}>{value ?? "Not known"}</strong>
       <small>{note}</small>
     </div>
   );
 }
 
-export function OverviewPage({ me, go }: { me: Me; go: (p: string) => void }) {
-  const { data, error } = useLoad<Overview>("/overview");
+export function OverviewPage({ me }: { me: Me }) {
+  const { data, error } = useLoad<Overview>("/overview", 5);
+  const hosts = useLoad<Host[]>("/hosts", 5);
+  const s = data?.servers;
+  const connected = hosts.data?.filter((h) => h.status !== "waiting") ?? [];
+  const troubled = connected.filter((h) => h.problems.length > 0);
   return (
     <>
       <h1>Overview</h1>
-      <Notice>{error}</Notice>
-      {!!data?.accounts_waiting && (
-        <div className="notice warn row">
-          <span>{data.accounts_waiting === 1 ? "1 account is" : `${data.accounts_waiting} accounts are`} waiting for approval.</span>
-          <button onClick={() => go("users")}>Review</button>
+      <Notice>{error || hosts.error}</Notice>
+      {!!data?.accounts_waiting && <WaitingNote n={data.accounts_waiting} one="account is" many="accounts are" to="users" />}
+      {!!s?.waiting && <WaitingNote n={s.waiting} one="server is" many="servers are" to="servers" />}
+      {s && s.total > 0 && (
+        <div className="tiles">
+          <Tile label="Servers online" value={`${s.online} of ${s.total}`} note={s.online < s.total ? "Some don't answer" : "All answer"}
+            tone={s.online < s.total ? "bad" : ""} />
+          <Tile label="Containers running" value={s.containers_total === null ? null : `${s.containers_running} of ${s.containers_total}`}
+            note="On servers that are online" />
+          <Tile label="Problems" value={s.problems === null ? null : String(s.problems)} note={s.problems ? "Listed below" : "Nothing needs you"}
+            tone={s.problems ? "bad" : ""} />
         </div>
       )}
-      {data && (
+      {troubled.length > 0 && (
         <>
-          <div className="tiles">
-            <Tile label="Servers online" value={data.servers.online} note="Joining servers comes in the next version" />
-            <Tile label="Containers" value={data.containers} note="Needs a connected server" />
-            <Tile label="Open alerts" value={data.alerts} note="Needs a connected server" />
-            <Tile label="Backups checked" value={data.backups} note="Needs a connected server" />
-          </div>
-          <section className="empty">
-            <h2>No servers yet</h2>
-            <p>This version has the login, accounts and audit log. It can't connect to servers yet, so it shows no server
-              numbers instead of zeros.</p>
-            {me.role === "admin" && <p>What you can do now: approve accounts under Users, and check who logged in under Audit log.</p>}
-          </section>
-          <p className="dim">Fleet {data.version}</p>
+          <h2>Needs a look</h2>
+          <ul className="log">
+            {troubled.flatMap((h) => h.problems.map((p) => (
+              <li key={`${h.id} ${p.text}`} className={`problem ${p.level}`}>
+                <a href={`#servers/${h.id}`}>{h.name}</a><span>{p.text}</span>
+              </li>
+            )))}
+          </ul>
         </>
       )}
+      {connected.length > 0 && <><h2>Servers</h2><HostGrid hosts={connected} /></>}
+      {s?.total === 0 && !s.waiting && (
+        <section className="empty">
+          <h2>No servers yet</h2>
+          {me.role === "admin"
+            ? <><p>Connect your first server. It takes one command there and one click here.</p>
+                <a className="button primary" href="#servers/add">Add server</a></>
+            : <p>An admin has to connect a server first.</p>}
+        </section>
+      )}
+      {data && <p className="dim end">Fleet {data.version}</p>}
     </>
+  );
+}
+
+function WaitingNote({ n, one, many, to }: { n: number; one: string; many: string; to: string }) {
+  return (
+    <div className="notice warn row">
+      <span>{n} {n === 1 ? one : many} waiting for approval.</span>
+      <a className="button" href={`#${to}`}>Review</a>
+    </div>
   );
 }
 
@@ -120,7 +145,9 @@ const ACTIONS: Record<string, string> = {
   "login": "Login", "logout": "Logout", "setup": "First admin created", "setup.code": "Setup code made on the server",
   "totp.setup": "Authenticator set up", "account.request": "Asked for an account", "account.refuse": "Account refused",
   "user.change": "Account changed", "user.reset": "Account reset on the server", "session.end": "Session ended",
-  "password.change": "Password changed", "settings.change": "Setting changed",
+  "password.change": "Password changed", "settings.change": "Setting changed", "host.code": "Join code made",
+  "host.join": "Server asked to join", "host.approve": "Server approved", "host.remove": "Server removed",
+  "host.blocked": "Server blocked",
 };
 
 export function AuditPage() {

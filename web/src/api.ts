@@ -5,9 +5,27 @@ export interface User {
   code_ready: boolean; created_at: string; self: boolean;
 }
 export interface Overview {
-  version: string; servers: { connected: boolean; total: number | null; online: number | null };
-  containers: number | null; alerts: number | null; backups: number | null; accounts_waiting: number | null;
+  version: string; accounts_waiting: number | null;
+  servers: { total: number; online: number; containers_running: number | null; containers_total: number | null;
+    problems: number | null; waiting: number | null };
 }
+export interface Problem { level: "critical" | "warning" | "info"; text: string }
+export interface System {
+  hostname: string; os: string; kernel: string; arch: string; model: string; uptime: number; cores: number; load: number;
+  cpu: number | null; memory: number | null; memory_total: number; memory_used: number; swap_total: number; swap_used: number;
+  disk: number | null; disks: { mount: string; total: number; used: number; free: number; percent: number | null }[];
+  temperature: number | null; rx: number | null; tx: number | null;
+}
+export interface Host {
+  id: number; name: string; address: string; status: "waiting" | "active" | "blocked"; online: boolean; seen_at: string | null;
+  error: string; problems: Problem[]; system: System | null; docker: string | null; containers_total: number | null;
+  containers_running: number | null; fingerprint?: string; created_at?: string;
+}
+export interface Container {
+  name: string; image: string; state: string; health: string; restarts: number; started_at: string; exit_code: number;
+  project: string; ports: string; cpu: number | null; memory: number | null;
+}
+export interface HostDetails extends Host { containers: Container[]; containers_at: string | null; history: (number | null)[][] }
 export interface Entry { id: number; at: string; actor: string; ip: string; action: string; target: string; result: string }
 export interface Device { id: number; ip: string; user_agent: string; last_seen_at: string; current: boolean }
 
@@ -19,12 +37,13 @@ let csrf = "";
 let onLoggedOut: () => void = () => undefined;
 export const whenLoggedOut = (f: () => void) => { onLoggedOut = f; };
 
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** background: the page asks by itself. Such requests do not count as using Fleet, so a forgotten session still ends. */
+export async function api<T>(method: string, path: string, body?: unknown, background = false): Promise<T> {
   let r: Response;
   try {
     r = await fetch(`/api/v1${path}`, {
       method,
-      headers: { "X-Fleet": "1", "X-CSRF-Token": csrf, ...(body ? { "Content-Type": "application/json" } : {}) },
+      headers: { "X-Fleet": "1", "X-CSRF-Token": csrf, ...(background ? { "X-Background": "1" } : {}), ...(body ? { "Content-Type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {

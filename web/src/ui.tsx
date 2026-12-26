@@ -3,13 +3,21 @@ import { api, ApiError } from "./api";
 
 export const message = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong in this page. Reload it.");
 
-export function useLoad<T>(path: string) {
+/** Loads now, and again every few seconds while the page is visible. */
+export function useLoad<T>(path: string, seconds = 0) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
-  const reload = useCallback(async () => {
-    try { setData(await api<T>("GET", path)); setError(""); } catch (e) { setError(message(e)); }
+  const reload = useCallback(async (background = false) => {
+    try { setData(await api<T>("GET", path, undefined, background)); setError(""); } catch (e) { setError(message(e)); }
   }, [path]);
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => {
+    void reload();
+    if (!seconds) return;
+    const refresh = () => { if (!document.hidden) void reload(true); };
+    const timer = setInterval(refresh, seconds * 1000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, [reload, seconds]);
   return { data, error, reload };
 }
 
@@ -48,3 +56,17 @@ export function Form({ action, submit, children }: { action: () => Promise<void>
 
 export const when = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export function size(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let i = 0;
+  while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
+  return `${bytes >= 100 || i === 0 ? Math.round(bytes) : bytes.toFixed(1)} ${units[i]}`;
+}
+
+export function duration(seconds: number): string {
+  const d = Math.floor(seconds / 86400), h = Math.floor((seconds % 86400) / 3600), m = Math.floor((seconds % 3600) / 60);
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+}
+
+export const ago = (iso: string) => `${duration(Math.max(0, (Date.now() - Date.parse(iso)) / 1000))} ago`;

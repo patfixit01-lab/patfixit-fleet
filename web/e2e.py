@@ -1,9 +1,11 @@
 """Goes through the whole web app in a real browser.
-Usage: python e2e.py URL SETUP_CODE SCREENSHOT_FOLDER
+Usage: python e2e.py URL SETUP_CODE SCREENSHOT_FOLDER [--join]
+With --join it also connects THIS machine to Fleet, with the real command. Needs sudo and an SSH server.
 """
 import sys
 import time
 
+import pexpect
 import pyotp
 from playwright.sync_api import expect, sync_playwright
 
@@ -41,6 +43,42 @@ def password_login(page, name, password=PASSWORD):
     page.get_by_role("button", name="Continue").click()
 
 
+def connect_this_machine(desk, phone):
+    desk.get_by_role("link", name="Servers").click()
+    desk.get_by_role("link", name="Add server").click()
+    desk.get_by_role("button", name="Make a join code").click()
+    command, code = desk.locator(".steps pre").inner_text(), desk.locator(".bigcode").inner_text()
+    no_sideways_scroll(desk, "10-add-server")
+    shell = pexpect.spawn("bash", ["-c", f"cd /tmp && {command}"], encoding="utf-8", timeout=60)
+    shell.expect("Join code from Fleet")
+    shell.sendline(code)
+    shell.expect("Now approve")
+    shell.expect(r"SSH fingerprint: (\S+)")
+    printed = shell.match.group(1)
+    shell.expect(pexpect.EOF)
+    shell.close()
+    assert shell.exitstatus == 0, shell.before
+    expect(desk.locator(".waiting .code")).to_have_text(printed, timeout=15000)
+    desk.get_by_role("button", name="Approve").click()
+    card = desk.locator(".host")
+    expect(card).to_be_visible(timeout=15000)
+    expect(card.locator(".bar", has_text="CPU")).to_contain_text("%", timeout=40000)
+    card.click()
+    expect(desk.get_by_role("heading", name="Containers")).to_be_visible()
+    expect(desk.get_by_text("Not checked yet")).to_have_count(0, timeout=60000)
+    if "--docker" in sys.argv:
+        expect(desk.locator(".containers strong", has_text="patfixit-fleet-app-1")).to_be_visible(timeout=60000)
+    no_sideways_scroll(desk, "11-server")
+    desk.get_by_role("link", name="Overview").click()
+    expect(desk.get_by_text("1 of 1")).to_be_visible(timeout=15000)
+    no_sideways_scroll(desk, "12-overview-live")
+    phone.get_by_role("link", name="Overview").click()
+    phone.locator(".host").click()
+    expect(phone.get_by_role("heading", name="Containers")).to_be_visible()
+    assert phone.get_by_role("button", name="Remove from Fleet").count() == 0
+    no_sideways_scroll(phone, "13-phone-server")
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(channel="chrome")
     desk = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 800}).new_page()
@@ -70,7 +108,7 @@ with sync_playwright() as p:
     desk.get_by_label("I saved these codes").check()
     desk.get_by_role("button", name="Open Fleet").click()
     expect(desk.get_by_role("heading", name="Overview")).to_be_visible()
-    expect(desk.get_by_text("Not connected").first).to_be_visible()
+    expect(desk.get_by_role("heading", name="No servers yet")).to_be_visible()
 
     phone.goto(url)
     no_sideways_scroll(phone, "3-phone-login")
@@ -87,7 +125,7 @@ with sync_playwright() as p:
     desk.reload()
     expect(desk.get_by_text("1 account is waiting")).to_be_visible()
     no_sideways_scroll(desk, "4-overview")
-    desk.get_by_role("button", name="Review").click()
+    desk.get_by_role("link", name="Review").click()
     desk.get_by_label("Role for anna").select_option("operator")
     no_sideways_scroll(desk, "5-users")
     desk.get_by_role("button", name="Approve").click()
@@ -106,6 +144,9 @@ with sync_playwright() as p:
     expect(phone.get_by_text("This device")).to_be_visible()
     phone.get_by_label("Light colors").check()
     no_sideways_scroll(phone, "8-phone-account-light")
+
+    if "--join" in sys.argv:
+        connect_this_machine(desk, phone)
 
     desk.get_by_role("link", name="Audit log").click()
     expect(desk.get_by_text("Account changed")).to_be_visible()
