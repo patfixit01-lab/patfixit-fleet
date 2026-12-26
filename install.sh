@@ -205,8 +205,11 @@ key_id() { sha256sum "$SECRETS/master_key" | cut -c1-16; }
 
 cmd_backup() {
     need_install
-    local f; f=$BACKUPS/fleet-$(date +%Y%m%d-%H%M%S)-$(key_id).dump
-    [[ -e $f ]] && die "$f exists already"
+    local f="" key; key=$(key_id)
+    until [[ -n $f && ! -e $f ]]; do  # one from this second exists already: wait for the next
+        [[ -z $f ]] || sleep 1
+        f=$BACKUPS/fleet-$(date +%Y%m%d-%H%M%S)-$key.dump
+    done
     compose exec -T db pg_dump -U fleet -d fleet -Fc > "$f.part" 2>> "$LOG" || { rm -f "$f.part"; die "The backup failed. See $LOG"; }
     [[ $(compose exec -T db pg_restore --list < "$f.part" 2>> "$LOG") == *"TABLE DATA public users"* ]] || { rm -f "$f.part"; die "The backup is not readable"; }
     mv "$f.part" "$f"; (cd "$BACKUPS" && sha256sum "$(basename "$f")" > "$(basename "$f").sha256")
