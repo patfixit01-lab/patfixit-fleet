@@ -1,5 +1,7 @@
 # API and database
 
+> This is the design from before it was built. What works today is in [API.md](API.md).
+
 REST with JSON under `/api/v1`, described by OpenAPI. Client code for the web and native app is generated from that description.
 
 ## Rules
@@ -106,7 +108,7 @@ The gate refuses unknown actions, unknown fields, app names outside the catalog,
 | `approvals` | Who approved which plan hash | |
 | `integrations`, `resources` | Adapters and their cached data | |
 | `alerts` | Open and past alerts | |
-| `audit_log` | See [SECURITY.md](SECURITY.md) | Add only |
+| `audit_log` | See [SECURITY_PLAN.md](SECURITY_PLAN.md) | Add only |
 | `jobs` | Queue and schedule | Claimed with `FOR UPDATE SKIP LOCKED` |
 
 - Three database roles: one owns the tables and upgrades them, one is used by the core, one only reads the audit log for export.

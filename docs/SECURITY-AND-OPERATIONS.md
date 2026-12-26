@@ -1,6 +1,6 @@
 # Security and operations
 
-What is built in version 0.2. The design for later phases is in [SECURITY.md](SECURITY.md).
+What is built in version 0.3. The design for later phases is in [SECURITY_PLAN.md](SECURITY_PLAN.md).
 
 ## Boundaries
 
@@ -8,8 +8,9 @@ What is built in version 0.2. The design for later phases is in [SECURITY.md](SE
 |---|---|---|
 | Browser | Use the API with a session | See secrets, or run commands |
 | App container | Read its database and 4 secret files | Write to its own files, use Docker, become root |
-| Fleet's SSH key on a server | Start one program with two fixed words, from Fleet's address | Open a shell, forward ports, send parameters, change anything |
-| User `patfixit-fleet` on a server | List containers as root through that one program | Use `sudo` for anything else, or change its own key file |
+| Fleet's SSH key, look only | Start one program with two fixed words, from Fleet's address | Open a shell, forward ports, send parameters, change anything |
+| Fleet's SSH key, with control | Also run [the actions](#the-actions) as root | Send a command, an option or a path. Open a shell |
+| User `patfixit-fleet` on a server | Start those programs with `sudo` | Use `sudo` for anything else, or change its key file or the programs |
 | Database container | Be reached by the app | Be reached from outside, or reach the network |
 | Installer (root) | Manage Fleet's own Docker project and folder | Touch firewall, SSH or other containers. It has no code for that |
 
@@ -25,6 +26,26 @@ What is built in version 0.2. The design for later phases is in [SECURITY.md](SE
 - **Data from servers** is untrusted: limited in size and time, checked field by field, control characters removed, shown as plain text.
 - **Audit log:** a database trigger refuses changes, and each entry holds the hash of the one before it. `install.sh status` checks the chain.
 
+## The actions
+
+The server has this list itself (`/usr/local/lib/patfixit-fleet/act`) and checks every request again. Names must be those of a container, an installed or catalog app, or a loaded service on that server.
+
+| Action | Role | New code |
+|---|---|---|
+| Start or restart a container, check for updates, back up, check-up, read logs | operator | No |
+| Stop a container, restart a service, update apps | operator | Yes |
+| Install or remove an app, clean up images, restart or switch off the server | admin | Yes |
+
+- **Nothing runs twice.** Each action has a random number, and the server refuses to start a number again.
+- **One at a time** for each server. It goes on when the connection or Fleet is lost, and Fleet finds the result afterwards. Without an answer the result is "not known", never "done".
+- **On many servers:** only check, check-up, back up, update and clean up. The last two go one server after the other and stop when one fails.
+- **Removing an app keeps its data.** Deleting data and restoring a backup are not on the list. Neither are the firewall, SSH and user accounts.
+- **Fleet can't stop itself:** its own containers are refused.
+- **`patfixit.sh`** is downloaded when a server joins, from one fixed commit of patfixit-homelab, and used only when its SHA-256 is the one in Fleet's code. Only root can change it there.
+- **Output** can hold private things, so viewers don't see it. Fleet keeps it for 30 days. Who read container logs is in the audit log.
+- **API tokens** are stored as a hash, end after at most a year, and can never do what needs a code.
+- **Telegram and ntfy** get names of servers, customers and containers. Their tokens are encrypted with the master key.
+
 ## Destructive operations
 
 | Command | Protection |
@@ -34,7 +55,7 @@ What is built in version 0.2. The design for later phases is in [SECURITY.md](SE
 | `uninstall --delete-data` | You type `delete my data`. `--yes` is not enough |
 | `reset-user` | Question. Needs root on the server |
 
-Fleet has no other destructive operation. It never prunes Docker.
+On servers, "Clean up images" deletes images that no container uses, and keeps the ones for going back after an update. It never deletes volumes, containers or data.
 
 ## When something happens
 
@@ -42,7 +63,7 @@ Fleet has no other destructive operation. It never prunes Docker.
 |---|---|
 | Someone left, or a phone was lost | Users, Switch off. Ends all sessions at once |
 | Admin locked out | `sudo ./install.sh reset-user NAME` |
-| A server was taken over | Servers, Remove. It could only lie to Fleet, not reach it: Fleet connects to servers, never the other way after joining |
+| A server was taken over | Servers, Remove. It can only lie to Fleet, not reach it: Fleet connects to servers, never the other way after joining |
 | You suspect a break-in | `sudo ./install.sh uninstall` stops it and keeps the evidence |
 | The server is gone | [Restore on a new machine](UBUNTU-INSTALLATION.md#backup-and-restore). You need a backup **and** the master key |
 
@@ -52,7 +73,10 @@ Fleet has no other destructive operation. It never prunes Docker.
 - A one-time code can be phished. Passkeys can't, but they need a host name and are not built yet.
 - Images follow a version tag (`postgres:17-alpine`), not a fixed digest. An update can bring a newer minor version.
 - Approving an account needs no fresh one-time code yet.
-- Whoever takes over Fleet can read the state of all servers: names, addresses, containers and ports.
+- Whoever takes over Fleet can read the state of all servers, and run the actions on every server with control. That includes installing apps, which run as root. Connect servers that only need watching as "Look only".
+- Users see all customers. Limiting a user to one customer is not built yet, so don't give customers an account.
+- "Switch off server" can't tell when it is safe to unplug.
+- Fleet's copy of `patfixit.sh` is updated when you connect a server again, not by itself.
 - Fleet itself and all servers have to be reachable over IPv4.
 - There is no alert for failed logins yet. Look in the audit log.
 - Nobody but the author has reviewed this code. Do that before Fleet gets access to real servers.

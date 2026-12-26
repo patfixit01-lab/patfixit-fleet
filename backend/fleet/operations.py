@@ -1,0 +1,428 @@
+"""Actions on servers: who may do what, starting them, and following them until they end.
+
+The browser and the API never send a command. They choose a name from ACTIONS. The server has the same list
+(agent/act.py) and checks everything again. An action goes on when the connection is lost; Fleet finds it again by
+its number, and nothing ever runs twice.
+"""
+import asyncio
+import json
+import logging
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import delete, select, text
+from sqlalchemy.orm import Session
+
+from . import audit, poller
+from .auth import ROLES, Caller, Db, Reader, client_ip, now, problem
+from .db import get_engine
+from .models import Host, Operation
+from .poller import KeyChanged, Target, Trouble
+from .reports import clean
+
+log = logging.getLogger("fleet.operations")
+router = APIRouter(prefix="/api/v1")
+KEEP_DAYS, KEEP_OUTPUT = 30, 200_000
+GIVE_UP = timedelta(minutes=15)  # without any answer
+GIVE_UP_OFF = timedelta(minutes=1)  # after switching a server off, silence is what we expect
+FOLLOW_EVERY = 1.0
+# Colors and cursor movements first, then every other control character except newline and tab.
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-_]")
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+@dataclass(frozen=True)
+class Action:
+    label: str
+    target: Literal["", "container", "app", "service"]
+    role: str
+    code: bool  # needs a one-time code from the last minutes
+    effect: str
+    notes: tuple[tuple[int, str], ...] = ()  # exit codes that are an answer, not a failure
+
+
+ACTIONS = {
+    "container.start": Action("Start", "container", "operator", False, "Starts this container."),
+    "container.restart": Action("Restart", "container", "operator", False, "It is away for a moment."),
+    "container.stop": Action("Stop", "container", "operator", True, "It stays off until someone starts it."),
+    "service.restart": Action("Restart service", "service", "operator", True, "The service is away for a moment."),
+    "app.deploy": Action("Install", "app", "admin", True,
+                         "PatFixIt downloads and starts this app. It installs Docker first if that is missing."),
+    "app.update": Action("Update", "app", "operator", True,
+                         "PatFixIt gets the new version, makes a backup first if the app has a database, and goes "
+                         "back to the old version if the new one fails."),
+    "app.remove": Action("Remove", "app", "admin", True, "Removes the containers of this app. Its data stays."),
+    "apps.check": Action("Check for updates", "", "operator", False, "Only looks. Nothing changes.",
+                         ((10, "Updates are available"),)),
+    "apps.update": Action("Update all apps", "", "operator", True,
+                          "One app after the other. An update that fails goes back to the old version."),
+    "apps.backup": Action("Back up now", "", "operator", False,
+                          "Some apps with a database are away for a moment, one after the other."),
+    "host.diagnose": Action("Run a check-up", "", "operator", False, "Only looks. Nothing changes.",
+                            ((1, "Found something, see the output"),)),
+    "host.cleanup": Action("Clean up images", "", "admin", True,
+                           "Deletes images that no container uses. Never volumes, containers or data."),
+    "host.reboot": Action("Restart server", "", "admin", True, "Everything on this server is away for some minutes.",
+                          ((0, "The restart began"),)),
+    "host.poweroff": Action("Switch off server", "", "admin", True,
+                            "Someone has to switch it on again by hand. Fleet can't tell when it is safe to unplug.",
+                            ((0, "The server began to switch off. Fleet can't tell when it is safe to unplug."),)),
+}
+ENDED = ("succeeded", "failed", "unknown")
+# Good for many servers at once. Restarting or switching off all of them by mistake would be too easy.
+SEVERAL = ("apps.check", "apps.backup", "host.diagnose", "apps.update", "host.cleanup")
+IN_TURN = ("apps.update", "host.cleanup")  # one server after the other, and stop when one fails
+
+
+class NewOperation(BaseModel):
+    action: str = Field(max_length=40)
+    target: str = Field(default="", max_length=128)
+
+
+class Several(BaseModel):
+    action: str = Field(max_length=40)
+    host_ids: list[int] = Field(min_length=1, max_length=200)
+
+
+class Follow(BaseModel):
+    state: Literal["running", "done", "interrupted", "missing"]
+    exit: int | None = None
+    text: str = Field(default="", max_length=200_000)
+    offset: int = Field(default=0, ge=0)
+
+
+class App(BaseModel):
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
+    category: str = Field(max_length=100)
+    description: str = Field(max_length=300)
+    deployed: bool
+    port: int | None = None
+
+
+class Apps(BaseModel):
+    engine: str = Field(max_length=100)
+    apps: list[App] = Field(max_length=300)
+
+
+def plain(value: str) -> str:
+    """Output from a server is untrusted: only its readable text is kept."""
+    return CONTROL.sub("", ANSI.sub("", value).replace("\r\n", "\n").replace("\r", "\n"))
+
+
+# ----------------------------------------------------------- Talking to a server
+async def request(connection: Any, seconds: float = 45, **body: Any) -> dict[str, Any]:
+    raw = await poller.ask(connection, "act", seconds, json.dumps(body).encode())
+    try:
+        answer = json.loads(raw)
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
+        raise Trouble("The server's answer makes no sense. Connect it again to update its program.")
+    if "error" in answer:
+        raise Refusal(clean(str(answer["error"])))
+    if answer.get("v") != 1:
+        raise Trouble("The server has another version of Fleet's program. Connect it again.")
+    return answer
+
+
+class Refusal(Trouble):
+    """The server understood, and said no."""
+
+
+def ask_once(t: Target, seconds: float = 45, **body: Any) -> dict[str, Any]:
+    """For questions with a quick answer. Called from a worker thread."""
+    async def go() -> dict[str, Any]:
+        connection = await poller.connect(t)
+        try:
+            return await request(connection, seconds, **body)
+        finally:
+            connection.abort()
+    try:
+        return asyncio.run(go())
+    except Trouble as e:
+        raise problem(409 if isinstance(e, Refusal) else 502, "server_says", str(e)) from e
+
+
+# ----------------------------------------------------------------- Following one
+def change(op_id: str, append: str = "", **values: Any) -> None:
+    with Session(get_engine()) as db:
+        op = db.get(Operation, op_id, with_for_update=True)
+        if op is None or op.status in ENDED:
+            return
+        for k, v in values.items():
+            setattr(op, k, v)
+        if append:
+            whole = op.output + append
+            op.output = whole if len(whole) <= KEEP_OUTPUT else "[The beginning is cut off]\n" + whole[-KEEP_OUTPUT:]
+        if op.status in ENDED:
+            op.finished_at = now()
+            result = {"succeeded": "ok"}.get(op.status, op.status)
+            audit.write(db, "fleet", "local", "action.end", f"{op.host_name}: {op.action} {op.target}".strip(), result)
+        db.commit()
+        if op.status in ENDED:
+            poller.look_again.add(op.host_id)
+
+
+def load(op_id: str) -> tuple[Operation, Target] | None:
+    with Session(get_engine(), expire_on_commit=False) as db:
+        op = db.get(Operation, op_id)
+        host = db.get(Host, op.host_id) if op else None
+        if op is None or host is None or op.status in ENDED:
+            return None
+        if host.status != "active":
+            return op, Target(id=host.id, name=host.name, address="", port=0, host_key="", private_key="")
+        return op, poller.target_of(host)
+
+
+def verdict(action: str, code: int) -> dict[str, Any]:
+    notes = dict(ACTIONS[action].notes) if action in ACTIONS else {}
+    note = notes.get(code, "Done" if code == 0 else "")
+    if note:
+        return {"status": "succeeded", "note": note, "exit_code": code}
+    text_ = {124: "Took too long and was stopped", 125: "Could not start"}.get(code, f"Failed with error {code}")
+    return {"status": "failed", "note": text_, "exit_code": code}
+
+
+async def run(op_id: str) -> None:
+    """From the start, or from where it was when Fleet itself was restarted."""
+    loaded = await run_in_threadpool(load, op_id)
+    if loaded is None:
+        return
+    op, t = loaded
+    if not t.address:
+        await run_in_threadpool(change, op_id, status="unknown" if op.status == "running" else "failed",
+                                note="Fleet no longer talks to this server")
+        return
+    connection: Any = None
+    offset, sent, last_answer, tries = op.offset, op.status == "running", now(), 0
+    try:
+        while True:
+            try:
+                if connection is None:
+                    connection = await poller.connect(t)
+                if not sent:
+                    # Written down first: from here on nobody can be sure that nothing happened.
+                    await run_in_threadpool(change, op_id, status="running")
+                    sent = True
+                    await request(connection, do="start", op=op_id, action=op.action, target=op.target)
+                try:
+                    f = Follow.model_validate(await request(connection, do="follow", op=op_id, offset=offset))
+                except ValidationError as e:
+                    raise Trouble("The server's answer makes no sense.") from e
+                if f.state == "missing":
+                    # The connection was lost before the request arrived. The number makes a second try safe.
+                    await request(connection, do="start", op=op_id, action=op.action, target=op.target)
+                    continue
+                last_answer, offset = now(), f.offset
+                values: dict[str, Any] = {"offset": offset, "note": ""}
+                if f.state == "done":
+                    values |= verdict(op.action, f.exit if f.exit is not None else 125)
+                elif f.state == "interrupted":
+                    values |= {"status": "succeeded", "note": "Restarted"} if op.action == "host.reboot" else \
+                              {"status": "failed", "note": "Interrupted, for example because the server restarted"}
+                await run_in_threadpool(change, op_id, plain(f.text), **values)
+                if f.state != "running":
+                    return
+            except Refusal as e:
+                await run_in_threadpool(change, op_id, status="failed", note=str(e))
+                return
+            except KeyChanged as e:
+                await run_in_threadpool(change, op_id, status="unknown" if sent else "failed", note=str(e))
+                await run_in_threadpool(poller.block, t.id, str(e))
+                return
+            except Trouble as e:
+                if connection:
+                    connection.abort()
+                    connection = None
+                tries += 1
+                if not sent and tries >= 3:
+                    await run_in_threadpool(change, op_id, status="failed", note=f"Nothing was started. {e}"[:300])
+                    return
+                off = op.action == "host.poweroff"
+                if now() - last_answer > (GIVE_UP_OFF if off else GIVE_UP):
+                    await run_in_threadpool(
+                        change, op_id, status="unknown", note="The server no longer answers. Fleet can't tell if it is "
+                        "safe to unplug." if off else "The server stopped answering. Look there before you try again.")
+                    return
+                if sent:
+                    await run_in_threadpool(change, op_id, note="No connection right now. Still trying.")
+            await asyncio.sleep(FOLLOW_EVERY if connection else 3)
+    finally:
+        if connection:
+            connection.abort()
+
+
+def open_operations() -> list[str]:
+    """What has to be followed or started now."""
+    ready, skipped = [], []
+    with Session(get_engine()) as db:
+        for op in db.scalars(select(Operation).where(Operation.status.in_(("queued", "running")))
+                             .order_by(Operation.batch, Operation.place)):
+            if op.status == "queued" and op.batch and op.action in IN_TURN:
+                earlier = set(db.scalars(select(Operation.status).where(Operation.batch == op.batch,
+                                                                       Operation.place < op.place)))
+                if earlier & {"failed", "unknown"}:
+                    skipped.append(op.id)
+                    continue
+                if earlier & {"queued", "running"}:
+                    continue
+            ready.append(op.id)
+    for op_id in skipped:
+        change(op_id, status="failed", note="Not started, because it did not work on a server before this one")
+    return ready
+
+
+async def supervise() -> None:
+    """Follows every open operation, also those from before a restart of Fleet."""
+    tasks: dict[str, asyncio.Task[None]] = {}
+    try:
+        while True:
+            try:
+                for op_id in await run_in_threadpool(open_operations):
+                    if op_id not in tasks:
+                        tasks[op_id] = asyncio.create_task(run(op_id))
+            except Exception as e:
+                log.error("reading the operations failed: %s", type(e).__name__)
+            for op_id, task in list(tasks.items()):
+                if task.done():
+                    if not task.cancelled() and task.exception():
+                        log.error("operation %s: %s", op_id, type(task.exception()).__name__)
+                    del tasks[op_id]
+            await asyncio.sleep(1)
+    finally:
+        for task in tasks.values():
+            task.cancel()
+
+
+# --------------------------------------------------------------------------- API
+def controlled(db: Session, host_id: int, caller: Caller) -> Host:
+    if ROLES.index(caller.role) < ROLES.index("operator"):
+        raise problem(403, "not_allowed", "This needs the role operator.")
+    h = db.get(Host, host_id)
+    if h is None or h.status == "waiting":
+        raise problem(404, "not_found", "This server doesn't exist.")
+    if h.status != "active":
+        raise problem(409, "blocked", "Fleet stopped talking to this server.")
+    if not h.control:
+        raise problem(409, "look_only", "Fleet can only look at this server. Connect it again with control.")
+    return h
+
+
+def show(op: Operation, output: bool = False) -> dict[str, Any]:
+    data = {"id": op.id, "host_id": op.host_id, "host": op.host_name, "action": op.action,
+            "label": ACTIONS[op.action].label if op.action in ACTIONS else op.action, "target": op.target,
+            "by": op.created_by, "status": op.status, "note": op.note, "batch": op.batch, "created_at": op.created_at,
+            "finished_at": op.finished_at}
+    return data | {"output": op.output} if output else data
+
+
+@router.get("/actions")
+def actions(c: Reader) -> list[dict[str, Any]]:
+    """What this caller may do."""
+    return [{"action": k, "label": a.label, "target": a.target, "code": a.code, "effect": a.effect}
+            for k, a in ACTIONS.items() if ROLES.index(c.role) >= ROLES.index(a.role) and not (c.token and a.code)]
+
+
+def allowed(name: str, target: str, c: Caller) -> Action:
+    a = ACTIONS.get(name)
+    if a is None:
+        raise problem(422, "no_such_action", "Fleet doesn't know this action.")
+    if ROLES.index(c.role) < ROLES.index(a.role):
+        raise problem(403, "not_allowed", f"This needs the role {a.role}.")
+    if bool(target) != bool(a.target):
+        raise problem(422, "bad_target", "Name what this is for." if a.target else "This action takes no target.")
+    if a.code and c.token:
+        raise problem(403, "page_only", "API tokens can't do this. Do it on the Fleet page.")
+    if a.code and not c.fresh:
+        raise problem(403, "code_needed", "Type a new code from your authenticator app.")
+    return a
+
+
+def create(db: Session, h: Host, c: Caller, ip: str, action: str, target: str = "", batch: str = "",
+           place: int = 0) -> Operation:
+    db.execute(text("SELECT pg_advisory_xact_lock(7777005, :h)"), {"h": h.id})
+    busy = db.scalar(select(Operation).where(Operation.host_id == h.id, Operation.status.in_(("queued", "running"))))
+    if busy:
+        raise problem(409, "busy", "Another action is still running on this server.")
+    op = Operation(id=uuid.uuid4().hex, host_id=h.id, host_name=h.name, action=action, target=target,
+                   created_by=c.name, created_at=now(), status="queued", note="", output="", offset=0,
+                   batch=batch, place=place)
+    db.add(op)
+    audit.write(db, c.name, ip, "action.start", f"{h.name}: {action} {clean(target)}".strip())
+    return op
+
+
+@router.post("/hosts/{host_id}/operations", status_code=202)
+def start(host_id: int, body: NewOperation, c: Reader, request: Request, db: Db) -> dict[str, Any]:
+    # The server first, so that a look-only server says so instead of asking for a code.
+    h = controlled(db, host_id, c)
+    allowed(body.action, body.target, c)
+    db.execute(delete(Operation).where(Operation.created_at < now() - timedelta(days=KEEP_DAYS)))
+    op = create(db, h, c, client_ip(request), body.action, body.target)
+    db.commit()
+    return show(op)
+
+
+@router.post("/operations", status_code=202)
+def start_on_several(body: Several, c: Reader, request: Request, db: Db) -> list[dict[str, Any]]:
+    """One answer for each server: the action, or why it was not started there."""
+    if body.action not in SEVERAL:
+        raise problem(422, "one_by_one", "This action can only be started on one server at a time.")
+    allowed(body.action, "", c)
+    batch, answers = uuid.uuid4().hex, []
+    # Always the same order, so that two requests can't wait for each other.
+    for place, host_id in enumerate(sorted(set(body.host_ids))):
+        try:
+            answers.append(show(create(db, controlled(db, host_id, c), c, client_ip(request), body.action, batch=batch,
+                                       place=place)))
+        except HTTPException as e:
+            detail: Any = e.detail
+            answers.append({"host_id": host_id, "error": detail["message"]})
+    db.commit()
+    return answers
+
+
+@router.get("/operations")
+def operations(c: Reader, db: Db, host_id: int | None = None, batch: str = "") -> list[dict[str, Any]]:
+    q = select(Operation).order_by(Operation.created_at.desc()).limit(200 if batch else 50)
+    if batch:
+        q = q.where(Operation.batch == batch)
+    return [show(o) for o in db.scalars(q if host_id is None else q.where(Operation.host_id == host_id))]
+
+
+@router.get("/operations/{op_id}")
+def operation(op_id: str, c: Reader, db: Db) -> dict[str, Any]:
+    op = db.get(Operation, op_id)
+    if op is None:
+        raise problem(404, "not_found", "This action doesn't exist.")
+    # Output can hold addresses and names of files. Looking at servers doesn't need it.
+    return show(op, output=c.role != "viewer")
+
+
+@router.get("/hosts/{host_id}/apps")
+def apps(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
+    t = poller.target_of(controlled(db, host_id, c))
+    db.rollback()  # don't keep the database busy while the server thinks
+    try:
+        found = Apps.model_validate(ask_once(t, do="apps"))
+    except ValidationError:
+        raise problem(502, "server_says", "The server's answer makes no sense.") from None
+    for a in found.apps:
+        a.category, a.description = clean(a.category), clean(a.description)
+    return {"engine": clean(found.engine), "apps": [a.model_dump() for a in found.apps]}
+
+
+@router.get("/hosts/{host_id}/containers/{name}/logs")
+def container_logs(host_id: int, name: str, c: Reader, request: Request, db: Db) -> dict[str, str]:
+    h = controlled(db, host_id, c)
+    t = poller.target_of(h)
+    if not request.headers.get("x-background"):  # logs can hold private things, so it is written down who looked
+        audit.write(db, c.name, client_ip(request), "logs.read", f"{h.name}: {clean(name)}")
+    db.commit()
+    return {"text": plain(str(ask_once(t, do="logs", target=name).get("text", "")))[-KEEP_OUTPUT:]}

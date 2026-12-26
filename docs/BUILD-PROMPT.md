@@ -151,7 +151,7 @@ The work in `patfixit-public` that F3 and F4 wait for is listed in ROADMAP. Do i
 ## How you work
 
 - One phase is one branch and one pull request, with small commits. Write the failing test first, then the code.
-- Build only the approved phase. Other ideas go in `docs/ROADMAP.md`.
+- Build only the approved phase. Other ideas go in `docs/IMPLEMENTATION_ROADMAP.md`.
 - **Never push, merge, tag, release or deploy without my approval each time.** Never push directly to `main`. Check the remote before every push.
 - Ask before anything that deletes data, causes downtime, changes credentials or opens a port.
 - Reuse existing tools before writing new ones.

@@ -1,5 +1,6 @@
 """Sessions, rights and limits."""
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -8,7 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from .db import get_db
-from .models import Attempt, LoginSession, User
+from .models import ApiToken, Attempt, LoginSession, User
 from .security import digest, new_token
 
 COOKIE = "__Host-fleet"  # this prefix makes the browser insist on HTTPS and on this exact host
@@ -17,6 +18,7 @@ LIFETIME = timedelta(hours=12)
 PASSWORD_STAGE = timedelta(minutes=10)
 WINDOW = timedelta(minutes=15)
 ROLES = ("viewer", "operator", "admin")
+TOKEN_PREFIX = "pfleet_"  # noqa: S105  (not a secret: it makes tokens easy to recognize)
 
 Db = Annotated[Session, Depends(get_db)]
 
@@ -87,6 +89,35 @@ def require(role: str) -> Callable[..., LoginSession]:
     return check
 
 
+@dataclass(frozen=True)
+class Caller:
+    """A person on the page, or a program with a token."""
+    name: str
+    role: str
+    fresh: bool
+    token: bool
+
+
+def caller(request: Request, db: Db) -> Caller:
+    header = request.headers.get("authorization", "")
+    if not header:
+        s = full_session(request, db)
+        return Caller(s.user.username, s.user.role, s.fresh, False)
+    value = header.removeprefix("Bearer ").strip()
+    t = None
+    if value.startswith(TOKEN_PREFIX):
+        t = db.scalar(select(ApiToken).where(ApiToken.token_hash == digest(value)))
+    at = now()
+    # A token ends together with the rights of the admin who made it.
+    if t is None or t.expires_at <= at or t.user.status != "active" or t.user.role != "admin":
+        raise problem(401, "bad_token", "This API token is wrong, too old or was deleted.")
+    if t.used_at is None or at - t.used_at > timedelta(minutes=1):
+        t.used_at = at
+        db.commit()
+    return Caller(f"token {t.name}", "operator" if t.scope == "control" else "viewer", False, True)
+
+
+Reader = Annotated[Caller, Depends(caller)]
 CurrentSession = Annotated[LoginSession, Depends(full_session)]
 Admin = Annotated[LoginSession, Depends(require("admin"))]
 

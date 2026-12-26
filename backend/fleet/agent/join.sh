@@ -1,5 +1,6 @@
 #!/bin/bash
-# Connects this server to PatFixIt Fleet at https://@ADDRESS@:7777. Fleet can then read its state, and nothing else.
+# Connects this server to PatFixIt Fleet at https://@ADDRESS@:7777. Fleet can then read its state.
+# With --control it can also run the actions listed in act.py, as root. Without it, it can't change anything.
 # Undo with: sudo /usr/local/lib/patfixit-fleet/remove
 set -euo pipefail
 umask 022
@@ -10,11 +11,24 @@ ACCOUNT=patfixit-fleet
 LIB=/usr/local/lib/patfixit-fleet
 HOME_DIR=/var/lib/patfixit-fleet
 SUDOERS=/etc/sudoers.d/patfixit-fleet
+OPS=/var/lib/patfixit-fleet-ops
+ENGINE_URL=@ENGINE_URL@
+ENGINE_SHA=@ENGINE_SHA@
+CONTROL=false
 work=""
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+find_engine_home() {  # sets OWNER and DATA_HOME: whose PatFixIt data the actions work on
+    OWNER=${SUDO_USER:-root}; DATA_HOME=$(getent passwd "$OWNER" | cut -d: -f6)/patfixit
+    [[ -e $DATA_HOME/config/apps.map ]] && return 0
+    local f found=(); for f in /home/*/patfixit/config/apps.map /root/patfixit/config/apps.map; do [[ -e $f ]] && found+=("$f"); done
+    (( ${#found[@]} <= 1 )) || die "PatFixIt data was found in several places. Run this as the user who uses PatFixIt: ${found[*]}"
+    (( ${#found[@]} == 0 )) || { DATA_HOME=${found[0]%/config/apps.map}; OWNER=$(basename "$(dirname "$DATA_HOME")"); }
+}
+
 main() {
+    case "${1:-}" in "") ;; --control) CONTROL=true ;; *) die "Unknown option: $1" ;; esac
     [[ $EUID -eq 0 ]] || die "Run this with sudo."
     local c; for c in python3 curl sshd useradd; do
         PATH=$PATH:/usr/sbin:/sbin command -v "$c" >/dev/null || die "$c is missing. On Ubuntu and Debian: apt install python3 curl openssh-server"
@@ -34,25 +48,43 @@ main() {
     self=$(ip -4 route get "$FLEET" | sed -n 's/.* src \([0-9.]*\).*/\1/p')
     [[ -n $self ]] || die "Can't find this server's own address"
 
+    local OWNER DATA_HOME; find_engine_home
     cat <<TXT
 This connects $(hostname) ($self) to PatFixIt Fleet at https://$FLEET:7777
 
 It adds:
   - the user $ACCOUNT, without a password. Its SSH key works from Fleet only and can't open a shell
   - $LIB: a program that prints load, memory, disk, services and containers
-  - $SUDOERS: lets that user list containers through this program, because Docker answers only root
-It changes no SSH settings, firewall or containers.
+  - $SUDOERS: lets that user start only these programs as root, because Docker answers only root
+It changes no SSH settings, firewall or containers now.
 
 TXT
+    if [[ $CONTROL == true ]]; then
+        command -v visudo >/dev/null || die "sudo is missing. Fleet needs it for control."
+        command -v systemctl >/dev/null || die "Control needs a server with systemd."
+        cat <<TXT
+CONTROL IS ON. People you give the role operator or admin in Fleet can, on this server and as root:
+  - start, stop and restart containers, and read their logs
+  - deploy, update, back up and remove apps with PatFixIt (data in $DATA_HOME, user $OWNER)
+  - restart services, clean up unused images, restart the server and switch it off
+Fleet can't run any other command. Whoever takes over Fleet could use this list, so keep Fleet on your own network.
+
+TXT
+    fi
     read -rp "Join code from Fleet (Enter to stop): " code < /dev/tty || true
     [[ -n $code ]] || { echo "Stopped. Nothing was changed."; exit 3; }
 
     local answer pub; work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+    if [[ $CONTROL == true ]]; then  # before the code is used, so that a failed download doesn't cost it
+        curl -fsSL --proto '=https' --max-time 60 "$ENGINE_URL" -o "$work/patfixit.sh" || die "Can't download patfixit.sh from GitHub"
+        echo "$ENGINE_SHA  $work/patfixit.sh" | sha256sum -c --quiet >/dev/null 2>&1 || die "patfixit.sh is not the version that Fleet was tested with. Nothing was changed."
+    fi
     # Through a file, so the code never shows in the process list.
-    CODE=$code KEY=$key SELF=$self PORT=$port python3 -c '
+    CODE=$code KEY=$key SELF=$self PORT=$port CONTROL=$CONTROL python3 -c '
 import json, os
 e = os.environ
-print(json.dumps({"code": e["CODE"], "hostname": os.uname().nodename, "address": e["SELF"], "port": int(e["PORT"]), "host_key": e["KEY"]}))' > "$work/request"
+print(json.dumps({"code": e["CODE"], "hostname": os.uname().nodename, "address": e["SELF"], "port": int(e["PORT"]), "host_key": e["KEY"],
+                  "control": e["CONTROL"] == "true"}))' > "$work/request"
     answer=$(curl -sS --max-time 20 -k --pinnedpubkey "$PIN" -H 'X-Fleet: 1' -H 'Content-Type: application/json' \
         --data-binary @"$work/request" "https://$FLEET:7777/api/v1/join") || die "Fleet doesn't answer on https://$FLEET:7777"
     pub=$(python3 -c '
@@ -66,10 +98,26 @@ print(a["key"])' "$answer") || die "Not connected."
     cat > "$LIB/collect.new" <<'COLLECT'
 @COLLECT@
 COLLECT
+    if [[ $CONTROL == true ]]; then
+        cat > "$LIB/act.new" <<'ACT'
+@ACT@
+ACT
+        install -o root -g root -m 755 "$work/patfixit.sh" "$LIB/patfixit.sh"
+        OWNER=$OWNER DATA_HOME=$DATA_HOME python3 -c '
+import json, os
+print(json.dumps({"user": os.environ["OWNER"], "home": os.environ["DATA_HOME"]}))' > "$LIB/engine.json"
+        chmod 644 "$LIB/engine.json"
+    else
+        rm -f "$LIB/act" "$LIB/patfixit.sh" "$LIB/engine.json"
+    fi
     cat > "$LIB/gate.new" <<GATE
 #!/bin/sh
-# The only thing Fleet's SSH key can start. Two fixed words; anything else gives the same as "host".
-# Only the container list needs root, because Docker answers nobody else.
+# The only thing Fleet's SSH key can start. Three fixed words; anything else gives the same as "host".
+# The container list needs root, because Docker answers nobody else. "act" exists only when control was switched on.
+if [ "\$SSH_ORIGINAL_COMMAND" = act ]; then
+    [ -x $LIB/act ] && exec sudo -n $LIB/act
+    echo '{"v": 1, "error": "Control is switched off on this server."}'; exit 0
+fi
 [ "\$SSH_ORIGINAL_COMMAND" = containers ] || exec $LIB/collect host
 command -v sudo >/dev/null && exec sudo -n $LIB/collect containers
 exec $LIB/collect containers
@@ -81,10 +129,10 @@ GATE
 rm -f $SUDOERS
 pkill -KILL -u $ACCOUNT 2>/dev/null
 userdel $ACCOUNT 2>/dev/null
-rm -rf $HOME_DIR $LIB
+rm -rf $HOME_DIR $LIB $OPS
 echo "Removed. Also remove this server on the Fleet page."
 REMOVE
-    local f; for f in collect gate remove; do chmod 755 "$LIB/$f.new"; mv "$LIB/$f.new" "$LIB/$f"; done
+    local f; for f in collect gate remove act; do [[ -e $LIB/$f.new ]] || continue; chmod 755 "$LIB/$f.new"; mv "$LIB/$f.new" "$LIB/$f"; done
 
     # '*' means: no password can ever match. The account isn't locked, so its key works.
     id "$ACCOUNT" >/dev/null 2>&1 || /usr/sbin/useradd --system --no-create-home --home-dir "$HOME_DIR" --shell /bin/sh --password '*' "$ACCOUNT"
@@ -96,6 +144,8 @@ REMOVE
     chmod 644 "$HOME_DIR/.ssh/authorized_keys"
     if command -v visudo >/dev/null; then
         printf '%s ALL=(root) NOPASSWD: %s/collect containers\n' "$ACCOUNT" "$LIB" > "$work/rule"
+        # The empty quotes mean: only without any argument.
+        [[ $CONTROL == false ]] || printf '%s ALL=(root) NOPASSWD: %s/act ""\n' "$ACCOUNT" "$LIB" >> "$work/rule"
         # This runs twice a minute. Where sudo can, keep it out of the system log.
         { printf 'Defaults:%s !log_allowed, !pam_session\n' "$ACCOUNT"; cat "$work/rule"; } > "$work/sudoers"
         visudo -cqf "$work/sudoers" >/dev/null 2>&1 || cp "$work/rule" "$work/sudoers"

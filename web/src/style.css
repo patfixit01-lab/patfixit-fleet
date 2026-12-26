@@ -17,7 +17,7 @@ a { color: var(--accent); }
 small, .dim { color: var(--dim); font-size: .875rem; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-button, select, input:not([type="checkbox"]) {
+button, select, input:not([type="checkbox"]):not([type="radio"]) {
   min-height: 44px; font: inherit; color: var(--text); background: var(--panel);
   border: 1px solid var(--line); border-radius: 6px; padding: .5rem .9rem;
 }
@@ -159,3 +159,42 @@ dd { margin: 0; overflow-wrap: anywhere; }
   .containers .numbers { grid-column: 1 / -1; text-align: left; }
   .bigcode { font-size: 1.25rem; }
 }
+
+/* Control */
+.control { display: flex; flex-wrap: wrap; gap: .6rem; margin: 0 0 1.25rem; }
+.log + .control { margin-top: .75rem; }
+.live { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.1rem; margin: 0 0 1.5rem; }
+.live .row { justify-content: flex-start; margin-bottom: .5rem; }
+.live .row button { margin-left: auto; }
+.live p { margin: 0 0 .5rem; }
+.live pre, .logs pre { max-height: 22rem; overflow: auto; margin: 0; letter-spacing: 0; font-size: .8125rem; line-height: 1.45; overflow-wrap: anywhere; }
+.containers .buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem; padding-top: .4rem; }
+.containers .buttons button { font-size: .9rem; }
+.logs { grid-column: 1 / -1; display: grid; gap: .5rem; justify-items: start; min-width: 0; padding-top: .5rem; }
+.logs pre { width: 100%; }
+.spaced { margin: 1rem 0; }
+dialog { width: min(28rem, calc(100vw - 2rem)); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 1.25rem; }
+dialog::backdrop { background: rgb(0 0 0 / .6); }
+dialog h2 { margin: 0; overflow-wrap: anywhere; }
+dialog p { margin: 0; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: .5rem 1rem; margin: 0 0 1rem; max-width: 40rem; }
+fieldset .check { align-items: flex-start; margin: .6rem 0; }
+fieldset small { display: block; }
+.check input[type="radio"] { margin-top: .2rem; }
+.notice.good { color: var(--text); }
+.notice.good pre { overflow-wrap: anywhere; }
+.field select { width: 100%; background: var(--field); }
+
+@media (max-width: 640px) {
+  nav a, nav a[href="#servers"] { font-size: .78rem; text-align: center; line-height: 1.2; min-width: 0; }
+  .control button { flex: 1 1 45%; }
+}
+
+h3 { font-size: 1rem; margin: 0; }
+.check small { display: block; }
+form fieldset { margin: 0; }
+main > form:has(fieldset) { max-width: 40rem; }
+input[type="search"] { margin-bottom: 1rem; width: min(100%, 26rem); }
+@media (max-width: 1000px) and (min-width: 641px) { nav a, nav a[href="#servers"] { padding: 0 .5rem; } }
+@media (max-width: 640px) { nav a, nav a[href="#servers"] { font-size: .72rem; padding: 0 .1rem; } }
+.list + form, .list + .notice { margin-top: 1.25rem; }

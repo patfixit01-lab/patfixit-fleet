@@ -12,8 +12,8 @@ What the old script "PAT-OS Omega Absolute 2.2" did, and where it goes.
 | CPU, memory, disk report | F2a | New | Must work on remote servers | **Done** |
 | Docker installation | `install.sh` | New | Ran a downloaded script as root | **Done**, from Ubuntu's packages |
 | Docker network creation | Docker Compose | New | Removed and recreated an existing network with a fixed subnet | **Done**. Docker picks a free subnet; no network is replaced |
-| Container deployment, Compose files | F3, through `patfixit.sh` | Reuse the engine | Two catalogs would drift apart | Planned |
-| Application management | F3 | Redesign | Needs approval and rollback | Planned |
+| Container deployment, Compose files | F3, through `patfixit.sh` | Reuse the engine | Two catalogs would drift apart | **Done** |
+| Application management | F3 | Redesign | Needs approval and rollback | **Done** |
 | Health checks | F2 | Redesign | "Running" is not "healthy" | **Done** for containers with a health check |
 | Logging, error handling | Everywhere | New | Error handler could restart Docker and other services | **Done** for the installer: it stops, shows the reason and touches nothing else |
 | Backup creation | F3 for apps, `install.sh` for Fleet | New | An archive is not a proven backup | Fleet's own backup is done and checked |

@@ -1,6 +1,6 @@
 # Decisions
 
-Decided on 25 December 2026. They answer the open questions in [ROADMAP.md](ROADMAP.md#decisions-needed). Change one by adding a line, not by rewriting an old one.
+Decided on 25 December 2026. They answer the open questions in [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md#decisions-needed). Change one by adding a line, not by rewriting an old one.
 
 | # | Decision |
 |---|---|
@@ -21,6 +21,11 @@ Decided on 25 December 2026. They answer the open questions in [ROADMAP.md](ROAD
 | 15 | Fleet is installed with one `install.sh`, on Ubuntu 24.04. Docker comes from Ubuntu's packages, not from a downloaded script |
 | 16 | The app deployment of PAT-OS is not rebuilt. Fleet uses the catalog of `patfixit.sh`, so there is one catalog to maintain |
 | 17 | **Adds to 15.** Ubuntu 26.04 is supported as well. The same installation test runs on both |
+| 18 | **Changes 13.** Actions don't wait for `--json`. The server reports exit codes and shows the output as text; Fleet never reads meaning from text made for people, except the app list |
+| 19 | **Changes 5 and the operate key.** Servers get `patfixit.sh` from a fixed commit of `patfixit-homelab`, checked by SHA-256. One SSH key for each server instead of two |
+| 20 | Control is chosen for each server when it joins. "Look only" stays possible |
+| 21 | Asking and approving are one step on the page, with a new one-time code for risky actions. A second person is not needed |
+| 22 | Fleet serves several customers of one MSP: servers are grouped by customer. Rights for each customer come later |
 
 ## Open
 

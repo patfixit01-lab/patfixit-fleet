@@ -1,19 +1,28 @@
 # PatFixIt Fleet
 
-One dashboard for your self-hosted servers, in the browser on a computer or a phone.
+One command center for all your self-hosted servers, in the browser on a computer or a phone. See them live, control them, and manage their apps for one customer or many.
 
-> **Version 0.2.** It shows your servers and containers live. It can look, but not change anything on them yet, and it doesn't send alerts yet. See [the plan](#the-plan).
+> **Version 0.3.** Fleet can now control your servers. Connected them with 0.2? They stay look-only until you [connect them again](#already-connected-with-version-02).
 
-![The overview page with three example servers](docs/images/overview.png)
+![A server with its control buttons, apps and containers](docs/images/server.png)
 
-| Works now | Comes later |
+## What it can do
+
+| Area | From the dashboard |
 |---|---|
-| Live CPU, memory, disk, temperature and network of all servers, with a 24-hour chart | Alerts by Telegram and ntfy |
-| Containers with state, health, CPU, memory and ports | API tokens and MCP |
-| "Needs a look": what is offline, full, hot, unhealthy or failed | Backup age and app updates |
-| Login with password and one-time code, sign-up with approval, three roles, audit log | Deploying and updating apps, with your approval |
-| Installer for Ubuntu 24.04 and 26.04, with update, backup, restore and uninstall | Power-off with SAFE TO UNPLUG |
-| HTTPS on `https://<server-ip>:7777`, phone layout, dark and light colors | Terminal, voice input |
+| **See** | CPU, memory, disk, temperature, network, services and containers of all servers, live, with a 24-hour chart and a list of what needs a look |
+| **Containers** | Start, stop, restart, read logs |
+| **Apps** | Install any of the 36 apps in the [PatFixIt](https://github.com/patfixit01-lab/patfixit-homelab) catalog, update with automatic rollback, remove (data stays), open |
+| **Servers** | Back up, check for updates, run a check-up, clean up images, restart failed services, restart, switch off |
+| **Command center** | One action on many servers. Updates go one server at a time and stop when one fails |
+| **Customers** | Group servers by customer, search, select a whole customer |
+| **Alerts** | Telegram and ntfy: when a problem stays, and when it is over |
+| **API** | Tokens for your own scripts, read-only or with everyday actions. See [the API](docs/API.md) |
+| **People** | Password with one-time code, sign-up with approval, three roles, activity list and audit log |
+
+**Not built yet:** a terminal, Proxmox, Windows servers, limiting a user to one customer, MCP, and SAFE TO UNPLUG. See [the plan](#the-plan).
+
+![The command center: one action, many servers](docs/images/command-center.png)
 
 ## Step 1: Prepare a server
 
@@ -79,15 +88,20 @@ The setup code works for 24 hours. For a new one: `sudo ./install.sh setup-code`
 
 Do this for each server, also for the one that Fleet runs on. It needs Linux, SSH and Python 3.9 or later.
 
-1. In Fleet: **Servers**, **Add server**, **Make a join code**.
+1. In Fleet: **Servers**, **Add server**. Choose **Look and control** or **Look only**, then **Make a join code**.
 2. Copy the command and run it on the server. It shows what it will add, and asks for the join code.
 3. Back in Fleet: compare the fingerprint and click **Approve**.
 
 The first numbers appear after a few seconds, containers within a minute. Apps that you deploy there later show up on their own.
 
-![One server with its chart and containers](docs/images/server.png)
+**What Fleet gets there:** a user `patfixit-fleet` whose SSH key can only start one small program, from Fleet's address. It can't open a shell.
 
-**What Fleet gets there:** a user `patfixit-fleet` whose SSH key can only start one small program, from Fleet's address. That program prints the state. It can't open a shell and can't change anything.
+- **Look only:** the program prints the state and can't change anything.
+- **Look and control:** it can also run a [fixed list of actions](docs/SECURITY-AND-OPERATIONS.md#the-actions) as root. No other command is possible. Fleet brings its own copy of `patfixit.sh`, a version it was tested with, and works on the PatFixIt data you already have.
+
+### Already connected with version 0.2?
+
+Update Fleet, then connect each server again with **Look and control**. Its name, customer and history stay.
 
 **To disconnect:** remove the server in Fleet, then run `sudo /usr/local/lib/patfixit-fleet/remove` on it.
 
@@ -109,10 +123,22 @@ Your phone has to be on the same network or VPN, and trust the certificate.
 | Role | Can |
 |---|---|
 | viewer | Look |
-| operator | Look, and later run approved actions |
-| admin | Everything: accounts, settings, audit log |
+| operator | Also start, stop and restart containers, read logs, back up, check and update apps |
+| admin | Everything: also install and remove apps, clean up, restart or switch off servers, connect servers, accounts, alerts, tokens, audit log |
+
+Stopping, installing, updating, removing, restarting a server and switching it off ask for a **new one-time code** when the last one is older than 5 minutes.
 
 To stop new requests, untick "People on this network can request an account" under **Users**.
+
+## Step 8: Control your servers
+
+1. **One server:** open it under **Servers**. The buttons are at the top, apps and containers below. Each action says what it does and asks first.
+2. **Many servers:** open **Command center**, choose the action and the servers.
+3. **Follow it:** output appears live. You can leave the page; the action goes on and stays under **Activity** for 30 days.
+4. **Customers:** open a server, scroll to **Name and customer**.
+5. **Alerts:** open **Settings**, fill in Telegram or ntfy, and press **Send a test**.
+
+"Not known" means that the connection was lost and Fleet can't tell how it ended. Look on the server before you try again.
 
 ## Everyday commands
 
@@ -142,6 +168,8 @@ Run them in `~/patfixit-fleet`:
 | "The server refuses Fleet's key" | Is `AllowUsers` or `AllowGroups` set in its SSH settings? Add `patfixit-fleet` |
 | A new server stays "No answer over SSH" | Its firewall has to allow SSH from Fleet's address |
 | "The SSH host key changed" | Installed again? Then connect it again. If not, find out who answers at that address |
+| "Fleet can only look at this server" | [Connect it again](#already-connected-with-version-02) with control |
+| "Another action is still running" | One at a time for each server. Wait, or look under Activity |
 | The one-time code is always wrong | Check the clock: `timedatectl` on the server must say it is synchronized |
 | Installation failed | The last lines are on the screen, everything is in `/var/log/patfixit-fleet.log` |
 
@@ -160,7 +188,8 @@ More in [the installation guide](docs/UBUNTU-INSTALLATION.md#troubleshooting).
 - It listens on one private address only. The installer refuses a public one. **Don't forward port 7777 on your router.**
 - The first admin needs a code from the server, so a stranger can't take over a new installation.
 - Everyone needs a one-time code. Guessing is stopped after 5 attempts.
-- Fleet can only read your servers. Even someone who takes over Fleet gets no shell on them.
+- Fleet can start only the actions on its list, and each server checks that list again. There is no free command and no shell.
+- **With control switched on, whoever takes over Fleet can use that list on your servers,** including installing apps and switching servers off. Keep Fleet on your own network, and connect servers that only need watching as "Look only".
 - It checks the SSH host key of each server every time, and stops when it changed.
 - It never reads the environment variables of containers, because they hold passwords.
 
@@ -170,13 +199,14 @@ Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 
 | Phase | Result | State |
 |---|---|---|
-| F1 | Installer, login, accounts, audit log | Done |
-| F2a | Live view of servers and containers | **This version** |
-| F2b, F2c | Alerts by Telegram and ntfy, then API tokens and MCP | Next |
-| F3 | Actions with approval, app catalog, backups. Needs `--json` in PatFixIt | Planned |
-| F4 | Power and SAFE TO UNPLUG. Needs a test on real hardware | Planned |
+| F1, F2a | Installer, login, accounts, live view | Done |
+| F2b, F2c | Alerts by Telegram and ntfy, API tokens | **This version.** MCP comes later |
+| F3 | Control, app catalog, backups, command center, customers | **This version** |
+| Next | Users limited to one customer, a schedule for backups and checks, backup age | Planned |
+| F4 | SAFE TO UNPLUG and maintenance mode. Needs a test on real hardware | Planned |
+| F5, F6 | Proxmox, and a decision about a terminal | Planned |
 
-The full list is in the [roadmap](docs/ROADMAP.md). Fleet doesn't replace Portainer, Termix, Beszel or Uptime Kuma; it will show their data or link to them.
+The full list is in the [roadmap](docs/IMPLEMENTATION_ROADMAP.md). Fleet doesn't replace Portainer, Termix, Beszel or Uptime Kuma; it will show their data or link to them.
 
 ## For developers
 
@@ -191,7 +221,7 @@ cd ../web && npm ci && npm run build
 
 The tests empty that database. `deploy/test-install.sh` tests the installer on a throwaway machine.
 
-Documents: [architecture](docs/ARCHITECTURE.md), [decisions](docs/DECISIONS.md), [roadmap](docs/ROADMAP.md), [security design](docs/SECURITY.md), [API](docs/API-DESIGN.md), [PAT-OS migration](docs/PAT-OS-MIGRATION.md), [master prompt](docs/BUILD-PROMPT.md).
+Documents: [architecture](docs/SYSTEM_ARCHITECTURE.md), [decisions](docs/DECISIONS.md), [roadmap](docs/IMPLEMENTATION_ROADMAP.md), [security design](docs/SECURITY_PLAN.md), [API](docs/API-DESIGN.md), [PAT-OS migration](docs/PAT-OS-MIGRATION.md), [master prompt](docs/BUILD-PROMPT.md).
 
 | Repository | Role |
 |---|---|

@@ -13,7 +13,7 @@ Existing products come first. Technology is only chosen for what is left to buil
 | **Pulse** (MIT, paid tiers) | Proxmox and Docker monitoring, AI chat | Its phone access is in a paid tier | Optional for Proxmox-heavy setups |
 | **Uptime Kuma** | Uptime checks | Its main API is internal | **Integrate**, reading only |
 
-**The closest match is Termix.** It already has most of the vision's terminal and phone parts. Rebuilding those would take the most work and add the least. Fleet should build its own terminal only if the gate in [ROADMAP.md](ROADMAP.md) says so.
+**The closest match is Termix.** It already has most of the vision's terminal and phone parts. Rebuilding those would take the most work and add the least. Fleet should build its own terminal only if the gate in [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) says so.
 
 ### The Termix risk
 

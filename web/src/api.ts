@@ -14,10 +14,10 @@ export interface System {
   hostname: string; os: string; kernel: string; arch: string; model: string; uptime: number; cores: number; load: number;
   cpu: number | null; memory: number | null; memory_total: number; memory_used: number; swap_total: number; swap_used: number;
   disk: number | null; disks: { mount: string; total: number; used: number; free: number; percent: number | null }[];
-  temperature: number | null; rx: number | null; tx: number | null;
+  failed_services: string[] | null; temperature: number | null; rx: number | null; tx: number | null;
 }
 export interface Host {
-  id: number; name: string; address: string; status: "waiting" | "active" | "blocked"; online: boolean; seen_at: string | null;
+  id: number; name: string; address: string; status: "waiting" | "active" | "blocked"; online: boolean; control: boolean; customer: string; seen_at: string | null;
   error: string; problems: Problem[]; system: System | null; docker: string | null; containers_total: number | null;
   containers_running: number | null; fingerprint?: string; created_at?: string;
 }
@@ -26,6 +26,13 @@ export interface Container {
   project: string; ports: string; cpu: number | null; memory: number | null;
 }
 export interface HostDetails extends Host { containers: Container[]; containers_at: string | null; history: (number | null)[][] }
+export interface Action { action: string; label: string; target: "" | "container" | "app" | "service"; code: boolean; effect: string }
+export interface Operation {
+  id: string; host_id: number; host: string; action: string; label: string; target: string; by: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "unknown"; note: string; batch: string; created_at: string; finished_at: string | null; output?: string;
+}
+export interface AppList { engine: string; apps: { name: string; category: string; description: string; deployed: boolean; port: number | null }[] }
+export interface Token { id: number; name: string; scope: "read" | "control"; by: string; created_at: string; expires_at: string; used_at: string | null }
 export interface Entry { id: number; at: string; actor: string; ip: string; action: string; target: string; result: string }
 export interface Device { id: number; ip: string; user_agent: string; last_seen_at: string; current: boolean }
 

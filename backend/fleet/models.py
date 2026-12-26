@@ -1,5 +1,5 @@
 """Tables. Changes need a migration in migrations/versions."""
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import BigInteger, ForeignKey, LargeBinary, String, Text, func
@@ -43,7 +43,13 @@ class LoginSession(Base):
     created_at: Mapped[datetime] = mapped_column(Time)
     last_seen_at: Mapped[datetime] = mapped_column(Time)
     expires_at: Mapped[datetime] = mapped_column(Time)
+    code_at: Mapped[datetime | None] = mapped_column(Time)  # last one-time code
     user: Mapped[User] = relationship(lazy="joined")
+
+    @property
+    def fresh(self) -> bool:
+        """A one-time code was typed in the last 5 minutes. Risky actions need that."""
+        return self.code_at is not None and datetime.now(UTC) - self.code_at < timedelta(minutes=5)
 
 
 class Attempt(Base):
@@ -98,6 +104,52 @@ class Host(Base):
     system: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
     containers: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
     containers_at: Mapped[datetime | None] = mapped_column(Time)
+    control: Mapped[bool] = mapped_column(default=False)  # chosen on the server, when it joined
+    customer: Mapped[str] = mapped_column(String(60), default="")
+
+
+class Operation(Base):
+    """One action on a server. The random ID makes sure that it never runs twice."""
+    __tablename__ = "operations"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    host_id: Mapped[int] = mapped_column(ForeignKey("hosts.id", ondelete="CASCADE"), index=True)
+    host_name: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(40))
+    target: Mapped[str] = mapped_column(String(128))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(Time, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(Time)
+    status: Mapped[str] = mapped_column(String(16))  # queued, running, succeeded, failed, unknown
+    note: Mapped[str] = mapped_column(String(300))
+    exit_code: Mapped[int | None]
+    output: Mapped[str] = mapped_column(Text)
+    offset: Mapped[int] = mapped_column(BigInteger)  # how much of the output Fleet has
+    batch: Mapped[str] = mapped_column(String(32), default="", index=True)  # started together on several servers
+    place: Mapped[int] = mapped_column(default=0)
+
+
+class Alert(Base):
+    """A problem that exists right now, and whether someone was told."""
+    __tablename__ = "alerts"
+    host_id: Mapped[int] = mapped_column(ForeignKey("hosts.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(240), primary_key=True)
+    level: Mapped[str] = mapped_column(String(16))
+    text: Mapped[str] = mapped_column(String(400))
+    since: Mapped[datetime] = mapped_column(Time)
+    sent_at: Mapped[datetime | None] = mapped_column(Time)
+
+
+class ApiToken(Base):
+    __tablename__ = "api_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    scope: Mapped[str] = mapped_column(String(16))  # read, control
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(Time)
+    expires_at: Mapped[datetime] = mapped_column(Time)
+    used_at: Mapped[datetime | None] = mapped_column(Time)
+    user: Mapped[User] = relationship()
 
 
 class Metric(Base):

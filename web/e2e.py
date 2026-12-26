@@ -2,6 +2,7 @@
 Usage: python e2e.py URL SETUP_CODE SCREENSHOT_FOLDER [--join]
 With --join it also connects THIS machine to Fleet, with the real command. Needs sudo and an SSH server.
 """
+import re
 import sys
 import time
 
@@ -43,9 +44,52 @@ def password_login(page, name, password=PASSWORD):
     page.get_by_role("button", name="Continue").click()
 
 
+def act(page, button, confirm, status="Done", seconds=60):
+    page.get_by_role("button", name=button, exact=True).click()
+    page.get_by_role("dialog").get_by_role("button", name=confirm, exact=True).click()
+    expect(page.locator(".live strong").first).to_contain_text(confirm)
+    state = page.locator(".live .state")
+    try:
+        expect(state).to_have_text(re.compile("Done|Failed|Not known"), timeout=seconds * 1000)
+    finally:
+        print(f"--- {button}\n{page.locator('.live').inner_text()}")
+    expect(state).to_have_text(status)
+
+
+def control_this_machine(page):
+    """With the real patfixit.sh: install an app, look at it, restart, stop, start and remove it."""
+    page.get_by_role("button", name="Install an app").click(timeout=30000)
+    page.get_by_label("Search apps").fill("it-tools")
+    act(page, "Install it-tools", "Install", seconds=600)
+    expect(page.get_by_role("button", name="Update it-tools")).to_be_visible(timeout=30000)
+    page.get_by_role("button", name="Logs of patfixit_it-tools").click(timeout=40000)
+    expect(page.locator(".logs pre")).to_contain_text("nginx", timeout=20000)
+    act(page, "Restart patfixit_it-tools", "Restart")
+    act(page, "Stop patfixit_it-tools", "Stop")
+    expect(page.get_by_role("button", name="Start patfixit_it-tools")).to_be_visible(timeout=40000)
+    act(page, "Start patfixit_it-tools", "Start")
+    act(page, "Run a check-up", "Run a check-up", seconds=180)
+    no_sideways_scroll(page, "14-control")
+    act(page, "Remove it-tools", "Remove", seconds=120)
+    expect(page.get_by_role("button", name="Update it-tools")).to_have_count(0, timeout=30000)
+    assert page.get_by_role("button", name="Stop patfixit-fleet-app-1").count() == 0, "Fleet offers to stop itself"
+    page.get_by_role("link", name="Activity").click()
+    expect(page.get_by_text("Install: it-tools")).to_be_visible()
+    no_sideways_scroll(page, "15-activity")
+    page.get_by_role("link", name="Command center").click()
+    page.get_by_label("Run a check-up").check()
+    page.locator("fieldset").last.get_by_role("checkbox").check()
+    page.get_by_role("button", name="Run on 1 server").click()
+    expect(page.locator(".state")).to_have_text("Done", timeout=180000)
+    no_sideways_scroll(page, "16-command-center")
+    page.get_by_role("link", name="Servers").click()
+    page.locator(".host").click()
+
+
 def connect_this_machine(desk, phone):
     desk.get_by_role("link", name="Servers").click()
     desk.get_by_role("link", name="Add server").click()
+    expect(desk.get_by_label("Look and control")).to_be_checked()
     desk.get_by_role("button", name="Make a join code").click()
     command, code = desk.locator(".steps pre").inner_text(), desk.locator(".bigcode").inner_text()
     no_sideways_scroll(desk, "10-add-server")
@@ -69,6 +113,8 @@ def connect_this_machine(desk, phone):
     if "--docker" in sys.argv:
         expect(desk.locator(".containers strong", has_text="patfixit-fleet-app-1")).to_be_visible(timeout=60000)
     no_sideways_scroll(desk, "11-server")
+    if "--docker" in sys.argv:
+        control_this_machine(desk)
     desk.get_by_role("link", name="Overview").click()
     expect(desk.get_by_text("1 of 1")).to_be_visible(timeout=15000)
     no_sideways_scroll(desk, "12-overview-live")
@@ -140,7 +186,7 @@ with sync_playwright() as p:
     expect(phone.get_by_role("heading", name="Overview")).to_be_visible()
     assert phone.get_by_role("link", name="Users").count() == 0
     no_sideways_scroll(phone, "7-phone-overview")
-    phone.get_by_role("link", name="Account").click()
+    phone.get_by_role("link", name="Settings").click()
     expect(phone.get_by_text("This device")).to_be_visible()
     phone.get_by_label("Light colors").check()
     no_sideways_scroll(phone, "8-phone-account-light")

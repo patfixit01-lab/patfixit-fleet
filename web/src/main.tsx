@@ -1,15 +1,17 @@
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, ApiError, type Me, whenLoggedOut } from "./api";
+import { ActivityPage } from "./control";
 import { Login, OneTimeCode, Register, Setup } from "./login";
 import { AccountPage, AuditPage, OverviewPage, UsersPage } from "./pages";
 import { ServersPage } from "./servers";
+import { CommandCenter } from "./several";
 import { message, Notice } from "./ui";
 import "./style.css";
 
 type Theme = "dark" | "light";
 const savedTheme = (): Theme => { try { return localStorage.getItem("theme") === "light" ? "light" : "dark"; } catch { return "dark"; } };
-const PAGES = { overview: "Overview", servers: "Servers", users: "Users", audit: "Audit log", account: "Account" };
+const PAGES = { overview: "Overview", servers: "Servers", command: "Command center", activity: "Activity", users: "Users", audit: "Audit log", account: "Settings" };
 type Page = keyof typeof PAGES;
 const pageFromUrl = (): Page => { const p = location.hash.slice(1).split("/")[0]!; return p in PAGES ? (p as Page) : "overview"; };
 const detailFromUrl = () => location.hash.split("/")[1] ?? "";
@@ -55,7 +57,7 @@ function App() {
     </main>
   );
 
-  const pages = (Object.keys(PAGES) as Page[]).filter((p) => me.role === "admin" || (p !== "users" && p !== "audit"));
+  const pages = (Object.keys(PAGES) as Page[]).filter((p) => me.role === "admin" || (p !== "users" && p !== "audit" && !(p === "command" && me.role === "viewer")));
   const shown = pages.includes(page) ? page : "overview";
   return (
     <div className="app">
@@ -67,6 +69,8 @@ function App() {
       <main key={shown + detail}>
         {shown === "overview" && <OverviewPage me={me} />}
         {shown === "servers" && <ServersPage me={me} detail={detail} />}
+        {shown === "command" && <CommandCenter />}
+        {shown === "activity" && <ActivityPage detail={detail} />}
         {shown === "users" && <UsersPage />}
         {shown === "audit" && <AuditPage />}
         {shown === "account" && <AccountPage me={me} theme={

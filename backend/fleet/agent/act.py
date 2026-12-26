@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+# PatFixIt Fleet, on a managed server: runs one action from the fixed list below, as root.
+# It takes one JSON request on standard input. There is no way to pass a command, an option or a path.
+# Works with Python 3.9 and later, without extra packages.
+import fcntl
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import syslog
+import time
+
+VERSION = 1
+LIB = "/usr/local/lib/patfixit-fleet"
+OPS = "/var/lib/patfixit-fleet-ops"
+ENGINE = LIB + "/patfixit.sh"
+PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+ENV = {"PATH": PATH, "LC_ALL": "C.UTF-8", "HOME": "/root", "TERM": "dumb"}
+MAX_REQUEST, CHUNK, KEEP = 8192, 64 * 1024, 50
+NAMES = {
+    "container": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"),
+    "app": re.compile(r"[a-z0-9][a-z0-9-]{0,39}"),
+    "service": re.compile(r"[A-Za-z0-9][A-Za-z0-9@:_.-]{0,99}\.service"),
+}
+# name: (kind of target, command, seconds). {} is the checked target, ENGINE is patfixit.sh.
+ACTIONS = {
+    "container.start": ("container", ["docker", "start", "{}"], 120),
+    "container.stop": ("container", ["docker", "stop", "{}"], 120),
+    "container.restart": ("container", ["docker", "restart", "{}"], 180),
+    "service.restart": ("service", ["systemctl", "restart", "{}"], 180),
+    "app.deploy": ("app", [ENGINE, "deploy", "{}"], 3600),
+    "app.update": ("app", [ENGINE, "update", "{}"], 3600),
+    "app.remove": ("app", [ENGINE, "remove", "{}"], 600),
+    "apps.check": ("", [ENGINE, "update", "--check"], 1800),
+    "apps.update": ("", [ENGINE, "update"], 3 * 3600),
+    "apps.backup": ("", [ENGINE, "backup"], 3 * 3600),
+    "host.diagnose": ("", [ENGINE, "diagnose"], 600),
+    "host.cleanup": ("", [ENGINE, "cleanup"], 1800),
+    "host.reboot": ("", ["systemctl", "reboot"], 60),
+    "host.poweroff": ("", ["systemctl", "poweroff"], 60),
+}
+
+
+class Refused(Exception):
+    pass
+
+
+def output(command, env=ENV, timeout=30):
+    try:
+        r = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=timeout, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+
+
+def engine_env():
+    """patfixit.sh keeps its data with the person who installed it. join.sh wrote down who that is."""
+    try:
+        with open(LIB + "/engine.json", encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        raise Refused("PatFixIt is not set up here. Connect this server again with control.") from None
+    return dict(ENV, SUDO_USER=saved["user"], USER=saved["user"], PATFIXIT_HOME=saved["home"], NON_INTERACTIVE="true",
+                NO_COLOR="1")
+
+
+def catalog():
+    text = output([ENGINE, "list"], engine_env())
+    if text is None:
+        raise Refused("patfixit.sh does not answer here.")
+    apps = []
+    for line in text.splitlines()[1:]:
+        f = line.split(None, 3)
+        if len(f) == 4 and NAMES["app"].fullmatch(f[0]):
+            apps.append({"name": f[0], "category": f[1], "description": f[3]})
+    return apps
+
+
+def deployed():
+    ports = {}
+    try:
+        with open(engine_env()["PATFIXIT_HOME"] + "/config/apps.map", encoding="utf-8") as f:
+            for line in f:
+                name, _, port = line.strip().partition(" ")
+                if name:
+                    ports[name] = int(port) if port.strip().isdigit() else None
+    except OSError:
+        pass
+    return ports
+
+
+def container(name):
+    """The name must be exactly the name of a container here. Docker alone would also take the start of an ID."""
+    found = output(["docker", "inspect", "--type", "container", "-f",
+                    "{{.Name}}\t{{index .Config.Labels \"com.docker.compose.project\"}}", name])
+    real, _, project = (found or "").strip().partition("\t")
+    if real != "/" + name:
+        raise Refused("There is no container with this name on the server.")
+    return project
+
+
+def check(action, target):
+    if not isinstance(action, str) or action not in ACTIONS:
+        raise Refused("This action is not on the list of this server.")
+    kind = ACTIONS[action][0]
+    if not kind:
+        if target:
+            raise Refused("This action takes no name.")
+    elif not isinstance(target, str) or not NAMES[kind].fullmatch(target):
+        raise Refused("This name is not valid.")
+    elif kind == "container":
+        if container(target) == "patfixit-fleet":
+            raise Refused("This is Fleet itself. Use install.sh on its server.")
+    elif kind == "app":
+        if target not in [a["name"] for a in catalog()] and target not in deployed():
+            raise Refused("This app is not in the PatFixIt catalog.")
+        if action != "app.deploy" and target not in deployed():
+            raise Refused("PatFixIt did not deploy this app here.")
+    elif output(["systemctl", "show", "-p", "LoadState", "--value", target], timeout=10) not in ("loaded\n",):
+        raise Refused("There is no such service on the server.")
+    return [part.replace("{}", target or "") for part in ACTIONS[action][1]]
+
+
+def folder(op):
+    if not isinstance(op, str) or not re.fullmatch(r"[0-9a-f]{32}", op):
+        raise Refused("Bad operation number.")
+    return os.path.join(OPS, op)
+
+
+def locked(path, create=False):
+    """An open file with a lock on it, or None when another process holds the lock."""
+    fd = os.open(path, os.O_RDWR | (os.O_CREAT if create else 0), 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def start(op, action, target):
+    d = folder(op)
+    os.makedirs(OPS, 0o700, exist_ok=True)
+    if os.path.exists(d):
+        return {"state": "known"}  # asked twice, for example after a lost connection. It never runs twice.
+    command = check(action, target)
+    one = locked(OPS + "/lock", create=True)
+    if one is None:
+        raise Refused("Another action is still running on this server.")
+    for old in sorted((os.path.join(OPS, x) for x in os.listdir(OPS) if len(x) == 32), key=os.path.getmtime)[:-KEEP]:
+        shutil.rmtree(old, ignore_errors=True)
+    os.mkdir(d, 0o700)
+    own = locked(d + "/running", create=True)
+    env = engine_env() if command[0] == ENGINE else ENV
+    syslog.openlog("patfixit-fleet")
+    syslog.syslog(f"{action} {target or ''} ({op})")
+    sys.stdout.flush()
+    # It goes on without the connection. Both locks stay with the new process until it ends.
+    if os.fork() == 0:
+        os.setsid()
+        if os.fork():
+            os._exit(0)
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        try:
+            work(d, command, env, ACTIONS[action][2])
+        finally:
+            os._exit(0)
+    os.wait()
+    os.close(one)
+    os.close(own)
+    return {"state": "started"}
+
+
+def work(d, command, env, seconds):
+    code = 125
+    with open(d + "/output", "ab", buffering=0) as out:
+        try:
+            p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=env, cwd="/",
+                                 start_new_session=True)
+            try:
+                code = p.wait(seconds)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGTERM)
+                time.sleep(10)
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                out.write(b"\nStopped: this took too long.\n")
+                code = 124
+        except OSError as e:
+            out.write(f"Could not start: {e.strerror}\n".encode())
+    with open(d + "/exit.new", "w", encoding="ascii") as f:
+        f.write(str(code))
+        f.flush()
+        os.fsync(f.fileno())
+    os.rename(d + "/exit.new", d + "/exit")
+    dir_fd = os.open(d, os.O_RDONLY)
+    os.fsync(dir_fd)  # so that a restart right after this doesn't lose the result
+
+
+def follow(op, offset):
+    d = folder(op)
+    if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+        raise Refused("Bad offset.")
+    if not os.path.isdir(d):
+        return {"state": "missing"}
+    state, code = "running", None
+    held = locked(d + "/running")
+    if held is not None:
+        os.close(held)
+        state = "interrupted"  # nobody works on it any more. Unless it has a result, which comes next.
+    if os.path.exists(d + "/exit"):
+        with open(d + "/exit", encoding="ascii") as f:
+            state, code = "done", int(f.read())
+    data = b""
+    if os.path.exists(d + "/output"):
+        with open(d + "/output", "rb") as f:
+            f.seek(offset)
+            data = f.read(CHUNK)
+            more = bool(f.read(1))
+        if (more or state == "running") and b"\n" in data:
+            data = data[:data.rindex(b"\n") + 1]  # whole lines only, so no letter is cut in half
+        if more:
+            state, code = "running", None  # the rest first
+    return {"state": state, "exit": code, "text": data.decode("utf-8", "replace"), "offset": offset + len(data)}
+
+
+def logs(target):
+    if not isinstance(target, str) or not NAMES["container"].fullmatch(target):
+        raise Refused("This name is not valid.")
+    container(target)
+    r = subprocess.run(["docker", "logs", "--tail", "300", target], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, timeout=20, env=ENV)
+    return {"text": r.stdout[-200000:].decode("utf-8", "replace")}
+
+
+def apps():
+    ports = deployed()
+    listed = catalog()
+    known = {a["name"] for a in listed}
+    listed += [{"name": n, "category": "other", "description": "No longer in the catalog"} for n in ports
+               if n not in known and NAMES["app"].fullmatch(n)]
+    version = (output([ENGINE, "version"], engine_env()) or "").strip()
+    return {"engine": version,
+            "apps": [dict(a, deployed=a["name"] in ports, port=ports.get(a["name"])) for a in listed]}
+
+
+def main():
+    raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
+    try:
+        if len(raw) > MAX_REQUEST:
+            raise Refused("This request is too large.")
+        try:
+            r = json.loads(raw)
+        except ValueError:
+            raise Refused("This request can't be read.") from None
+        wanted = {"start": {"op", "action", "target"}, "follow": {"op", "offset"}, "logs": {"target"}, "apps": set()}
+        if not isinstance(r, dict) or not isinstance(r.get("do"), str) or set(r) - {"do"} != wanted.get(r["do"], {""}):
+            raise Refused("This request is not valid.")
+        do = r.pop("do")
+        answer = {"start": start, "follow": follow, "logs": logs, "apps": apps}[do](**r)
+    except Refused as e:
+        answer = {"error": str(e)}
+    except (OSError, subprocess.SubprocessError) as e:
+        answer = {"error": f"This did not work on the server ({type(e).__name__})."}
+    print(json.dumps(dict(answer, v=VERSION)))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,16 +1,18 @@
 # PatFixIt Fleet: architecture
 
-Status: **F1 and F2a are built (version 0.2): app, database, login, installer, and the read-only view of servers. The rest is planned.** [DECISIONS.md](DECISIONS.md) wins where this document differs: the standard address is port 7777 without a proxy (7), and Fleet collects live metrics itself (10).
+Status: **Built up to version 0.3: app, database, login, installer, live view, control, alerts and API tokens. The rest is planned.** [DECISIONS.md](DECISIONS.md) wins where this document differs: the standard address is port 7777 without a proxy (7), and Fleet collects live metrics itself (10).
 
 | Document | Content |
 |---|---|
-| [REPOSITORY-INTEGRATION.md](REPOSITORY-INTEGRATION.md) | Audit of the three repositories, and how they work together |
+| [REPOSITORY_AUDIT.md](REPOSITORY_AUDIT.md) | Audit of the three repositories, and how they work together |
 | [FRAMEWORK-EVALUATION.md](FRAMEWORK-EVALUATION.md) | Existing products, the technology stack, and the app integrations |
-| [SECURITY.md](SECURITY.md) | Threats, login, credentials, approvals, audit |
+| [SECURITY_PLAN.md](SECURITY_PLAN.md) | Threats, login, credentials, approvals, audit |
+| [INTEGRATION_MATRIX.md](INTEGRATION_MATRIX.md) | What is connected, how, and what is only planned |
+| [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) | What works today, and how it was tested |
 | [API-DESIGN.md](API-DESIGN.md) | API, live events, database |
 | [MOBILE-APPLICATION.md](MOBILE-APPLICATION.md) | Phone: web app first, native app later |
 | [VOICE-COMMANDS.md](VOICE-COMMANDS.md) | Dictation that can't run anything |
-| [ROADMAP.md](ROADMAP.md) | Phases, size, risks, decisions |
+| [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) | Phases, size, risks, decisions |
 | [BUILD-PROMPT.md](BUILD-PROMPT.md) | Prompt for building Fleet with an AI assistant, one approved phase at a time |
 
 ## The proposal in short
