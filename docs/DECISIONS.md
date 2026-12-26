@@ -20,6 +20,7 @@ Decided on 25 December 2026. They answer the open questions in [ROADMAP.md](ROAD
 | 14 | A server joins with a one-time token and one approval by an admin. Nothing is scanned and logged in to |
 | 15 | Fleet is installed with one `install.sh`, on Ubuntu 24.04. Docker comes from Ubuntu's packages, not from a downloaded script |
 | 16 | The app deployment of PAT-OS is not rebuilt. Fleet uses the catalog of `patfixit.sh`, so there is one catalog to maintain |
+| 17 | **Adds to 15.** Ubuntu 26.04 is supported as well. The same installation test runs on both |
 
 ## Open
 

@@ -8,7 +8,7 @@ One dashboard for your self-hosted servers, in the browser on a computer or a ph
 
 | Works now | Comes later |
 |---|---|
-| Installer for Ubuntu 24.04, with update, backup, restore and uninstall | Live CPU, memory, disk and containers of all servers |
+| Installer for Ubuntu 24.04 and 26.04, with update, backup, restore and uninstall | Live CPU, memory, disk and containers of all servers |
 | HTTPS on `https://<server-ip>:7777` | Alerts by Telegram and ntfy |
 | Login with password and one-time code | Deploying and updating apps, with your approval |
 | Sign-up page with approval by an admin, three roles | Power-off with SAFE TO UNPLUG |
@@ -16,7 +16,7 @@ One dashboard for your self-hosted servers, in the browser on a computer or a ph
 
 ## Step 1: Prepare a server
 
-You need a machine or VM with **Ubuntu Server 24.04**, 2 CPU cores, 2 GB memory and 10 GB free disk. It should always be on, and must not get its power from a PoE switch that you want to manage with Fleet later. You don't need Docker or PatFixIt on it.
+You need a machine or VM with **Ubuntu Server 24.04 or 26.04**, 2 CPU cores, 2 GB memory and 10 GB free disk. It should always be on, and must not get its power from a PoE switch that you want to manage with Fleet later. You don't need Docker or PatFixIt on it.
 
 Give it a fixed address in your router. Fleet and its certificate belong to that address.
 
