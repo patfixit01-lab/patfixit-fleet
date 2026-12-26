@@ -1,69 +1,52 @@
-# Voice dictation
+# Voice input
 
-Status: proposal. "Voice commands" here means **dictated text**. Nothing you say is ever run by itself.
+**Dictation writes text. It never runs anything.** This is a property of the code, not a setting.
 
-## The rule
+## Flow
 
-1. You speak.
-2. The text appears in an **edit box**, not in the terminal.
-3. You read and correct it.
-4. You tap **Insert**. The text goes to the prompt **without Enter**.
-5. You press Enter yourself, in the terminal.
-
-Insert and Enter are always two separate steps. There is no setting that joins them.
-
-```mermaid
-sequenceDiagram
-  actor You
-  participant Mic as Speech recognition
-  participant Box as Edit box
-  participant Term as Terminal
-  You->>Mic: hold to talk
-  Mic-->>Box: text (still changing)
-  Mic-->>Box: final text
-  You->>Box: check and correct
-  You->>Box: Insert
-  Box->>Term: one line, no Enter
-  You->>Term: Enter
+```text
+Hold to talk -> transcript in an edit box -> user edits
+      -> "Insert": text goes to the prompt, without Enter
+      -> user reads it in the terminal
+      -> user presses Enter, a separate key
 ```
 
-## Safety details
+## Rules
 
-- Line breaks and control characters are removed. **A line break would run the command**, so this is the most important check. It happens again right before sending.
-- Bracketed paste is used where the shell supports it, but is never relied on alone.
-- Invisible and look-alike characters are marked.
-- The box shows the host name. If you switch tabs, it asks which one you mean.
-- Insert is blocked while a password is asked for, where that can be detected. Do not dictate passwords.
-- Audio is not stored. Text is not logged by Fleet.
-- Words such as `rm`, `dd`, `mkfs` or `purge` get a visible warning. That is a reminder, not a protection.
+1. The function that inserts a transcript removes every control character, including line breaks, tabs and escape codes. **Without a line break, the shell doesn't start the command.**
+2. If a transcript had several lines, they are joined with spaces and the box says so.
+3. Insert and Enter are different buttons with a distance between them. No setting joins them, and no spoken word such as "enter" or "run" is treated as a key.
+4. Insert only works while a prompt is visible. A full-screen program, such as `vim` or `less`, reads each letter as a command, so there the text stays in the box for copying. Fleet can't always recognize this, so the box also says where the text will go.
+5. The microphone is only on while the button is held, with a visible sign.
+6. Text that looks destructive (`rm`, `dd`, `mkfs`, `poweroff`, `>` on a device) gets a warning. The list is a reminder. It can't know every command.
+7. **Never dictate a password.** Voice is turned off when the prompt asks for one, as far as that can be seen.
 
-## How to build it
+Rule 1 has its own tests, with real shells: `bash`, `zsh`, `sh` and `python3`. Each one checks that nothing ran.
 
-| Option | For | Against | Order |
-|---|---|---|---|
-| **A. Phone keyboard's microphone** in the Termix app | Nothing to build | Text goes straight to the prompt, without an edit box. Must be tested for line breaks | Test first |
-| **B. Small Termix plugin** with the edit box | Meets every rule; works in web and phone app. The plugin guide lists `sendInput` and `paste` for the active terminal | Two open checks: phone plugin views load alone, so they may not reach the terminal; microphone access in plugin views is not documented. The keyboard's microphone would still work inside the box | **Preferred** |
-| **C. Contribute it to Termix** | Best experience, others maintain it too | The maintainers decide | If B fails on the phone |
-| **D. Own Expo app** with `expo-speech-recognition` (MIT) | Full control, on-device mode | Needs the whole app | Last resort |
-| Browser speech recognition | No app | Support differs by browser; audio may go to the browser maker† | Desktop extra only |
+## Speech recognition
 
-Option A alone does **not** meet the rule, because there is no separate edit box. It is only a stopgap if you accept that.
+| Option | Audio goes to | Verdict |
+|---|---|---|
+| **Phone's recognizer, on the device** | Nowhere | **Choice for the native app**, through `expo-speech-recognition` with on-device recognition required |
+| Phone keyboard's own microphone | Depends on the phone's settings | Works in the web app today with nothing to build. Text still lands in the edit box |
+| Browser's speech recognition | Often the browser maker's servers | Off. Offered only with a clear note |
+| Whisper on your own server | Your server | Later, if commands are recognized too poorly |
 
-† General knowledge, not verified here.
+If the phone has no on-device model for the language, the app says so. It doesn't switch to the cloud by itself.
 
-## Recognising commands
+## Limits
 
-Speech tools write sentences, not commands: "docker PS minus a" should become `docker ps -a`.
+General speech recognition is weak on commands: `systemctl`, flags, paths and mixed case. Two things help, and neither acts on its own:
 
-- A short, visible list of replacements: "dash" to `-`, "pipe" to `|`, "slash" to `/`.
-- Hints for known names (hosts, apps, common commands), which `expo-speech-recognition` supports as `contextualStrings`.
-- Turn off automatic capitals and curly quotes.
-- No AI rewriting in the first version. If added later, both the original and the suggestion are shown.
+- a word list with the names of your hosts and apps;
+- spoken forms such as "dash dash" and "slash", shown as `--` and `/` in the edit box.
 
-**Privacy:** prefer on-device recognition. In `expo-speech-recognition` it is off by default, and Android needs a downloaded language. If it is not available, the app must ask before using an online service.
+Expect to edit most longer commands. Voice is most useful for searching logs, writing a question for the assistant, and starting a saved action, which then goes through the normal approval.
 
-## Accepted when
+## Where it fits
 
-- 100 dictated samples, including ones with "new line" and "enter", never run anything.
-- Text with line breaks, escape codes and hidden characters arrives as one harmless line.
-- Tested in bash, zsh, a root shell, tmux and an open `vim`, on a real iPhone and Android phone.
+| Step | Where |
+|---|---|
+| Edit box in the web app, filled by the phone keyboard's microphone | With the first text fields |
+| Dictation button in the native app | Native app phase |
+| Dictation into a terminal | Only with a terminal of our own. In Termix, its own behaviour applies and has to be tested |

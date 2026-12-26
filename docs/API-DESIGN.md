@@ -1,110 +1,113 @@
-# Fleet API
+# API and database
 
-Status: proposal. FastAPI produces the OpenAPI file; this page sets the rules.
+REST with JSON under `/api/v1`, described by OpenAPI. Client code for the web and native app is generated from that description.
 
 ## Rules
 
-- Base path `/api/v1` for the web app, `/agent/v1` for agents. Separate logins; neither works on the other.
-- JSON, UTC times (RFC 3339), UUIDs, lists with a cursor.
-- Errors use `application/problem+json` (RFC 9457) with a stable `code`.
-- Anything that changes state needs a CSRF token. Creating a job needs an `Idempotency-Key`.
-- New fields may appear in `v1`. Removing or changing one needs `v2`. CI compares the OpenAPI file with the last release.
-- No endpoint accepts a free command. No endpoint returns a stored secret.
+- **No endpoint takes a command.** Clients choose an action by name, with checked parameters.
+- Every change is an **operation** that can be followed, and is either planned or approved, never both in one call.
+- Changes carry an `Idempotency-Key`, so a double tap or a retry on a bad connection starts nothing twice.
+- Errors use one format (RFC 9457) with a stable code. They hold no secrets or internal paths.
+- Lists are paged with a cursor. Times are UTC.
+- Rights are checked on the server for every request, against the host in question.
 
-## Phase 1: read-only
+## Main endpoints
 
-| Method | Path | Role | Purpose |
-|---|---|---|---|
-| GET | `/auth/login`, `/auth/callback` | none | OpenID Connect login with PKCE |
-| POST | `/auth/logout` | any | End the session |
-| GET | `/me` | any | Name and roles |
-| GET | `/overview` | viewer | Totals and problems first |
-| GET | `/hosts`, `/hosts/{id}` | viewer | Hosts, VMs and LXCs |
-| GET | `/resources?kind=&state=&host=` | viewer | Containers, guests, monitors |
-| GET | `/alerts` | viewer | Open and past alerts |
-| GET | `/events` | viewer | Live changes (Server-Sent Events) |
-| GET, POST, PATCH, DELETE | `/sources` | admin | Connections; secrets can be written, not read |
-| POST | `/sources/{id}/test` | admin | Test a connection |
-| GET | `/audit` | admin | Audit log |
-| GET | `/healthz`, `/readyz` | none | Status without details |
+| Method and path | Does | Role |
+|---|---|---|
+| `POST /auth/passkey/options`, `POST /auth/passkey/verify` | Log in | - |
+| `POST /auth/step-up` | Fresh check for risky actions | Any |
+| `GET /auth/sessions`, `DELETE /auth/sessions/{id}` | See and end sessions | Any |
+| `GET /hosts`, `GET /hosts/{id}` | Hosts with state and time of the last check | Viewer |
+| `POST /hosts` | Start enrolment, returns the host key to compare | Admin |
+| `POST /hosts/{id}/trust` | Pin the host key | Admin |
+| `GET /hosts/{id}/apps` | Deployed apps and state | Viewer |
+| `GET /hosts/{id}/apps/{app}/logs` | Last lines, limited | Operator |
+| `GET /hosts/{id}/backups` | Age, checksum result, last restore test | Viewer |
+| `GET /catalog` | Apps that can be deployed | Viewer |
+| `POST /operations/plan` | What would happen. Changes nothing | Operator |
+| `POST /operations/{id}/approve` | Approve this plan and start | By risk level |
+| `POST /operations/{id}/cancel` | Cancel before it starts | Operator |
+| `GET /operations/{id}`, `GET /operations/{id}/output` | Progress and output | Operator |
+| `GET /integrations`, `GET /integrations/{id}/resources` | Data from adapters | Viewer |
+| `GET /alerts`, `POST /alerts/{id}/ack` | Alerts | Viewer, Operator |
+| `GET /audit` | Audit log | Admin |
+| `GET /events` | Live updates | Any |
 
-"Read-only" means towards your servers. Admins can still change Fleet's own settings.
+## An operation
 
 ```json
+POST /api/v1/operations/plan
+{ "host": "h_01", "action": "app.update", "params": { "app": "immich" } }
+
+201 Created
 {
-  "id": "6f0c…",
-  "kind": "container",
-  "name": "patfixit_immich",
-  "host": { "id": "91ab…", "name": "docker-1" },
-  "state": "running",
-  "health": "healthy",
-  "source": { "kind": "beszel", "status": "ok" },
-  "observed_at": "2026-12-25T18:00:00Z",
-  "links": { "open": "https://portainer.example.internal/" }
+  "id": "op_7f3",
+  "risk": 2,
+  "summary": "Update immich on demo-host",
+  "effects": ["New image for 2 containers", "Verified backup first", "Rolls back if it fails"],
+  "requires": ["confirm", "step_up"],
+  "plan_hash": "sha256:...",
+  "expires_at": "2026-12-25T20:05:00Z"
 }
 ```
 
-If a source stops answering, its records keep their last state and `source.status` becomes `stale`. The page must show that.
+Approval sends `plan_hash` back. If anything changed since, it fails with `plan_changed` and a new plan is needed.
 
-## Phase 3: agent and backups
+```text
+planned -> approved -> running -> succeeded
+   |           |           |----> failed -> rolled_back
+   v           v           '----> unknown   (connection lost)
+expired    cancelled
+```
 
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/api/v1/hosts/{id}/enrollments` | One-time token (admin) |
-| GET | `/api/v1/backups` | Age and result per host |
-| POST | `/agent/v1/enroll` | Swap the token for a key |
-| POST | `/agent/v1/reports` | Send JSON from the engine |
-| GET | `/agent/v1/jobs?wait=30` | Wait for work (Phase 3: read-only reports) |
-| POST | `/agent/v1/jobs/{id}/events` | Progress and result |
+`unknown` needs a person. The core checks the host's state and shows it, but doesn't decide.
 
-A report names the engine version and `schema_version`. An unknown version is refused with a clear message, never guessed.
+## Live events
 
-## Phase 5: actions
+`GET /events` is a server-sent event stream. Each event has an ID, so a client that reconnects gets what it missed.
 
-| Method | Path | Role |
-|---|---|---|
-| GET | `/hosts/{id}/actions` | viewer |
-| POST | `/jobs` | operator |
-| GET | `/jobs/{id}` | viewer |
-| POST | `/jobs/{id}/approve` | operator, new passkey check |
-| POST | `/jobs/{id}/cancel` | operator |
+`host.state`, `operation.changed`, `operation.output`, `alert.raised`, `power.phase`
+
+`power.phase` carries `valid_until`, a few seconds ahead. A client must take SAFE away when that time passes without a new event.
+
+Nginx Proxy Manager buffers responses by default. The stream sends `X-Accel-Buffering: no` and a regular heartbeat.
+
+## Between core and host gate
+
+One JSON request on standard input, JSON lines on standard output.
 
 ```json
-{ "host_id": "91ab…", "action": "app.update", "args": { "app": "ntfy" } }
+{"v": 1, "op": "op_7f3", "action": "app.update", "params": {"app": "immich"}}
 ```
 
-```mermaid
-stateDiagram-v2
-  [*] --> awaiting_approval: high risk
-  [*] --> queued: low or medium
-  awaiting_approval --> queued: approved
-  awaiting_approval --> expired: 5 minutes
-  queued --> running: agent takes it
-  queued --> expired: 5 minutes
-  queued --> cancelled
-  running --> succeeded
-  running --> failed
-  running --> unknown: agent lost
+```json
+{"v": 1, "type": "output", "text": "..."}
+{"v": 1, "type": "result", "exit": 0, "engine": "21.0.0"}
 ```
 
-`unknown` is important: if contact is lost during an update, Fleet does not know the result, says so, and **does not try again by itself**.
+The gate refuses unknown actions, unknown fields, app names outside the catalog, requests over 8 KB, and an operation number it has seen before.
 
-First actions: `app.backup`, `backup.verify`, `app.restart`, `app.update`. Restart needs a new engine command, since today it exists only in the menu.
+**Needed from `patfixit.sh` first:** `--json` for `status`, `health`, `inventory`, `update --check`, `verify-backup` and `diagnose`, with a version number in the format.
 
-## Integrations
+## Database
 
-| Tool | Interface | Phase | What Fleet shows |
-|---|---|---|---|
-| Beszel | REST (PocketBase); may change in minor releases | 1 | Hosts, containers |
-| Proxmox | Official REST | 1 | Nodes, VMs, LXCs, storage; backup jobs in 3 |
-| Uptime Kuma | `/metrics` with API key. Its other interface is internal, so Fleet does not use it | 1 | Uptime |
-| Portainer | Link only | 1 | "Open in Portainer" |
-| Homarr | A link tile to Fleet; [Homarr has its own API](https://homarr.dev/docs/management/api/) | 1 | Fleet on your start page |
-| Nginx Proxy Manager | REST; the project ships its own OpenAPI file | 3 | Proxy hosts, certificate expiry |
-| Cloudflare | Official REST | 3 | Tunnel state, DNS records |
-| Immich | Official REST with limited keys | 3 | Version, storage |
-| Nextcloud | `serverinfo` | 3 | Version, storage, pending updates |
-| Home Assistant | Official REST | 3 | Version, chosen sensors |
-| Activepieces | Webhooks. **API keys are a paid feature** | 5 | Fleet sends events to a flow |
+| Table | Holds | Notes |
+|---|---|---|
+| `users`, `passkeys`, `totp` | People and login | One-time code secrets are encrypted |
+| `sessions` | Web and app sessions | Only a hash of the token |
+| `roles`, `host_grants` | Who may do what, where | |
+| `hosts` | Name, address, pinned host key, engine version, allowed risk level | |
+| `credentials` | Encrypted secrets | Never returned by the API |
+| `host_state` | Latest state for each host | One row each, overwritten |
+| `apps`, `backups` | Last known apps and backup checks | A cache. The host has the truth |
+| `operations`, `operation_output` | Actions and their output | Output is deleted after 30 days |
+| `approvals` | Who approved which plan hash | |
+| `integrations`, `resources` | Adapters and their cached data | |
+| `alerts` | Open and past alerts | |
+| `audit_log` | See [SECURITY.md](SECURITY.md) | Add only |
+| `jobs` | Queue and schedule | Claimed with `FOR UPDATE SKIP LOCKED` |
 
-Activepieces may receive events but may not start Fleet actions.
+- Three database roles: one owns the tables and upgrades them, one is used by the core, one only reads the audit log for export.
+- Hosts are the source of truth. If the cache is lost, the next check fills it again.
+- Metrics history stays in Beszel.

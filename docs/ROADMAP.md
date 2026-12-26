@@ -1,93 +1,63 @@
-# Fleet roadmap
+# Roadmap
 
-Status: proposal. Each phase starts only after you approve it, and is made of small pull requests. Size: S, M or L compares the work; it is not a time estimate.
+Plans, not promises. Each phase is one or more small pull requests and **ends with a stop for approval**. Fleet phases are called F0 to F9, so they don't get mixed up with the Console's phases.
 
-| Phase | Result | Size | Changes servers? |
+## First, in patfixit-public
+
+| Step | Size | Why first |
+|---|---|---|
+| Check and fix the Termix image address | S | Possible security problem on running hosts |
+| Protect `main`, turn on private vulnerability reports | S | Everything else trusts this repository |
+| Test the Console on a real machine, then merge #23, #24, #25 | S | The SAFE rules move from there |
+| Console phase 2: SSH host keys and logins | M | Same rules as Fleet's host access |
+| First tagged release | S | Fleet has to depend on a version |
+| Console phase 3: `--json`, root-owned install path, read-only mode | M | **Fleet can't start without it** |
+
+## Fleet
+
+| Phase | Result you can use | Size | Main risk |
 |---|---|---|---|
-| 0 | This proposal | S | No |
-| **1** | **One read-only page: all containers and VMs** | M | No |
-| 2 | Engine is safe to call from a program | M | Only `patfixit-homelab` code |
-| 3 | Backup status, agent, more integrations | L | Installs an agent |
-| 4 | Terminal and dictation | M | You type commands |
-| 5 | A few actions with approval | L | Yes |
-| 6 | AI help, suggestions only | M | No |
-| 7 | Own native app, only if needed | L | No |
+| **F0** | These documents | - | - |
+| **F1 Base** | Repository, CI, dev container, login with passkey, audit log, empty dashboard | M | Login mistakes |
+| **F2 Read** | Host gate (read key). Hosts, apps, health and backup age, on a phone too | L | Hostile input to the gate |
+| **F3 Act** | Plans, approvals and the operate key: backup, update, deploy, logs and `diagnose` after a failure | L | Lost connections |
+| **F4 Power** | Reboot, power off, SAFE TO UNPLUG, maintenance mode | L | **A wrong SAFE.** Needs real hardware |
+| **F5 Look around** | Proxmox, Uptime Kuma, Beszel, Nginx Proxy Manager, Cloudflare: read-only | M | Changes in their interfaces |
+| **F6 Decide** | Terminal: is Termix enough? | S | - |
+| **F7 Native app** | iOS and Android, on-device dictation | XL | Store rules, second app to maintain |
+| **F8 Assistant** | Explains a failure, suggests a listed action | M | Private data in logs, bad advice |
+| **F9 Later** | Outbound agent, Proxmox start and stop, OpenID Connect, Windows hosts | L | Scope |
 
-## Phase 1: read-only overview
+S, M, L and XL compare the phases with each other. They are not a time estimate. F1 to F4 make a complete, useful product. Everything after can be dropped without wasting it.
 
-**Before the start:** the answers in [DECISIONS.md](DECISIONS.md#open-needs-an-answer) and a fixed HTTPS name for Fleet.
+### Gate for F6
 
-| Part | Size |
-|---|---|
-| Repository, dev container, CI, Compose, migrations | S |
-| Login with Pocket ID, roles, sessions, audit | M |
-| Beszel adapter | S |
-| Proxmox adapter | S |
-| Uptime Kuma adapter | S |
-| Overview page and PWA | M |
-| Fleet backup and restore, tested | S |
+Build our own terminal only if at least one is true: Termix gets another serious flaw that stays open; its login or roles don't fit; or voice input can't be made safe in it. Size if built: XL, mostly security.
 
-**Done when**
-- Every container that Beszel sees and every VM and LXC is on one page with its state.
-- Turning off a source shows "stale" within two minutes, never "healthy".
-- The tokens cannot change anything, proven by trying.
-- Fleet was restored from a backup on a clean machine.
-- It has run for two weeks without a wrong status.
+## Risks and limits
 
-If Beszel does not run on every Docker host yet, installing its agent there with a filtered socket is your part.
+| Risk | Likely | Effect | Answer |
+|---|---|---|---|
+| **Too much scope for a small team** | High | High | Stop after F4 and use it. Buy or reuse the rest |
+| Fleet becomes the way into every host | Medium | High | Fixed actions, separate keys, destructive off by default |
+| SAFE shown wrongly | Low | High | Same rules and shared tests. Never call it a guarantee: ping can't see the disk |
+| A flaw in Termix | High, going by its history | High | VPN only, own keys, quick updates |
+| Outside interfaces change | High | Low | Small adapters that fail alone |
+| Docker network hides what SAFE needs | Medium | Medium | Test early in F4. Host networking if needed |
+| Raspberry Pi as Fleet host: SD card wear, little memory | Medium | Medium | Recommend an SSD, or a small VM |
+| Three repositories drift apart | Medium | Medium | One place for code, contract tests |
 
-## Phase 2: engine contract
+**Limits that stay:** Fleet can't show SAFE for its own host. It can't see what is typed in Termix. It can't manage a host it can't reach. Its audit log can't prove itself against someone who controls the database.
 
-In `patfixit-homelab`: confirmation fix (S1), read-only mode, fixed path, JSON, one lock. Details in [REPOSITORY-INTEGRATION.md](REPOSITORY-INTEGRATION.md#how-the-repositories-work-together). It does not depend on Phase 1. **S1 is worth doing at once.**
+## Decisions needed
 
-**Done when** old output and exit codes are unchanged, JSON is checked against a schema, and no destructive command runs without explicit confirmation.
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | Thin control plane, or build everything? | **Thin control plane** |
+| 2 | Terminal at first? | **Termix**, updated and on the VPN |
+| 3 | What happens to patfixit-homelab? | **Reference setup**, without a copy of the script |
+| 4 | Phone at first? | **Web app**, native app in F7 |
+| 5 | Reachable from the internet? | **No.** LAN and VPN |
+| 6 | Where does Fleet run? | An always-on x86 machine or VM, **not powered by the PoE switch** |
 
-## Phase 3: backups, agent, integrations
-
-Agent with reports only, backup page, then Nginx Proxy Manager, Cloudflare, Immich, Nextcloud and Home Assistant, one pull request each.
-
-**Done when** every PatFixIt host shows the age and check result of its last backup, and a port scan shows nothing new on the host.
-
-## Phase 4: terminal and dictation
-
-1. Try Termix: phone, passkey login, SSH user without `sudo`, host keys, backup of its data.
-2. Security review, including its recent advisories. **Stop here if it fails.**
-3. Dictation as in [VOICE-COMMANDS.md](VOICE-COMMANDS.md).
-
-## Phase 5: actions
-
-Back up, verify, restart and update one app. Then, if wanted, start and shut down a VM. Purge and restore stay on the host.
-
-**Done when** the tests in [SECURITY.md](SECURITY.md#before-each-release) pass, and a cut connection during an update gives "unknown" and no second try.
-
-## Phase 6: AI help
-
-Explain an alert or a log and suggest what to check. Read-only, redacted, off by default.
-
-## Phase 7: own native app, only if needed
-
-Build it only if, after two months of use, **both** are true:
-- a needed feature cannot be done in the PWA, a Termix plugin or a Termix contribution;
-- you accept the Apple fee and regular Expo upgrades.
-
-## Top risks
-
-| # | Risk | Chance | Damage | Answer |
-|---|---|---|---|---|
-| 1 | Fleet becomes the key to everything | Medium | High | Read-only first, VPN only, least access, list of actions on the host |
-| 2 | Too much for one maintainer | High | High | Reuse, one phase at a time, stopping after any phase leaves something useful |
-| 3 | Engine deletes data when called without a terminal | High if ignored | High | S1 before any agent |
-| 4 | Dependence on Termix: young, fast, many advisories | Medium | High | Users without `sudo`, few plugins, replaceable by design |
-| 5 | Tools change their APIs, above all Beszel | High | Medium | Version checks, recorded tests, "stale" instead of wrong |
-| 6 | Wrong status trusted | Medium | Medium | Time and source on every record |
-| 7 | Dictation runs something | Low | High | No Enter, line breaks removed twice, tests |
-| 8 | Fleet runs on the host that fails | Medium | Medium | Watch it from another machine |
-| 9 | Locked out: lost passkey or key | Medium | Medium | Two passkeys, recovery on the host, key in a password manager |
-
-## Technical limits
-
-- Beszel sees only hosts where its agent runs.
-- Uptime Kuma's supported interface shows monitors but cannot manage them.
-- Activepieces' API needs a paid plan; only webhooks are used.
-- Portainer CE cannot limit a token enough for Fleet to store one.
-- A PWA cannot do reliable background work on a phone.
+This plan replaces the "Web Console" phases 3b, 3c, 4 and 5 in patfixit-public's roadmap. If it is approved, that file should point here.

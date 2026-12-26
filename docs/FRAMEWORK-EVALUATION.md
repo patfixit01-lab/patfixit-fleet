@@ -1,97 +1,110 @@
 # Framework evaluation
 
-Checked on 25 December 2026 against project pages, licences and documentation. Items marked † were not verified and are general knowledge.
+Existing products come first. Technology is only chosen for what is left to build. Product facts were looked up in December 2026; points marked (J) are engineering judgement.
 
-## The main question: build or reuse?
+## 1. Existing products
 
-[Termix](https://github.com/Termix-SSH/Termix) is already in the PatFixIt catalog, and it now covers much of the original vision: web terminal, native iOS and Android apps, Docker, Proxmox, passkeys, roles, audit log, approvals and an AI assistant. It is Apache-2.0 and very active.
-
-| Option | For | Against | Decision |
+| Product | Covers | Problem for Fleet | Verdict |
 |---|---|---|---|
-| Build everything | Full control | Repeats years of others' work; permanent security duty for one person | **No** |
-| Termix only | Most features today | Knows nothing about PatFixIt backups; one tool would hold all access; 30 or more security advisories, several high, since November | **No** |
-| **Small Fleet service, Termix for the terminal** | Small code base; either part can be replaced | Two tools to update | **Yes** |
+| **Termix** (Apache 2.0) | Terminal, files, remote desktop, Docker over SSH, Proxmox import, automations, roles, TOTP, passkeys, audit. **iOS and Android apps** | Holds SSH credentials for everything, and has a run of published flaws | **Integrate** for the terminal, kept apart from Fleet |
+| **Komodo** (GPL-3.0) | Docker and Compose on many servers, agent, full API | Owns the deploy process, so it would replace PatFixIt's backup and rollback steps | Don't adopt. Learn from its agent |
+| **Portainer** | Docker management, API | Same, and needs full Docker access | User's choice |
+| **Beszel** | Host and container metrics. Its agent can't run commands | API stability isn't promised | **Integrate** for metrics |
+| **Pulse** (MIT, paid tiers) | Proxmox and Docker monitoring, AI chat | Its phone access is in a paid tier | Optional for Proxmox-heavy setups |
+| **Uptime Kuma** | Uptime checks | Its main API is internal | **Integrate**, reading only |
 
-The advisories also show that the project looks for and publishes its problems. They are the reason Fleet gives Termix no admin power by default.
+**The closest match is Termix.** It already has most of the vision's terminal and phone parts. Rebuilding those would take the most work and add the least. Fleet should build its own terminal only if the gate in [ROADMAP.md](ROADMAP.md) says so.
 
-## Other platforms
+### The Termix risk
 
-| Project | Good at | Licence | Decision |
+| Flaw | Effect | Fixed |
+|---|---|---|
+| CVE-2025-59951 | The official Docker image gave out stored SSH hosts and passwords without login | 2025 |
+| CVE-2026-45743 | One user could use another user's SSH session | 2026 |
+| CVE-2026-45744, CVE-2026-45748 | Command injection on connected hosts | 2.3.2 |
+| CVE-2026-53548 | A logged-in user could read other users' SSH passwords | 2026 |
+| CVE-2026-79761 | Command injection when deploying a key | 2.5.1 |
+
+That is a reason to contain it, not proof that a self-built terminal would be safer: web terminals are hard, and a new one has had no outside review. Conditions for using it:
+
+- LAN or VPN only, never public. A fixed version, updated quickly.
+- Its own SSH keys. Never Fleet's, and preferably keys that need a passphrase or a sudo password.
+- One user for each person.
+
+## 2. Technology for what is left
+
+### Backend
+
+| | For | Against |
+|---|---|---|
+| **FastAPI** (Python) | API description built in. Mature SSH (AsyncSSH), passkey and database libraries. Readable for an infrastructure engineer (J) | Second language beside TypeScript |
+| NestJS (TypeScript) | One language with the web app | Much structure for one small service (J). Weaker SSH libraries (J) |
+| Go | One small file to deploy | Slower to build forms and rules (J) |
+
+**Choice: FastAPI.** The client code is generated from the API description, so sharing a language with the web app matters less.
+
+### Web app
+
+| | For | Against |
+|---|---|---|
+| **React with Vite** | Static files served by the core. No extra server | No server rendering, which an app behind a login doesn't need |
+| Next.js | Strong for public sites | A second server process to run and patch, with no gain here |
+
+**Choice: React and Vite, as an installable web app (PWA).**
+
+### Phone
+
+| | For | Against |
+|---|---|---|
+| **PWA first** | One codebase, no store, works on both phones | Weaker background use and dictation control |
+| Expo, React Native | Native feel, biometrics, on-device dictation | A second app to maintain. Apple's programme costs $99 a year, and remote push needs it |
+
+**Choice: PWA first, then Expo.** See [MOBILE-APPLICATION.md](MOBILE-APPLICATION.md).
+
+### The rest
+
+| Need | Choice | Considered | Why |
 |---|---|---|---|
-| [Beszel](https://www.beszel.dev/) | Host and container status; agent can connect outward | MIT | **Use** as main source |
-| [Uptime Kuma](https://github.com/louislam/uptime-kuma) | Uptime checks | MIT | **Use** |
-| [Portainer CE](https://docs.portainer.io/) | Docker management | Zlib | **Link.** Role-based access is a Business feature, so a stored token would be too powerful |
-| [Komodo](https://komo.do/docs/setup/connect-servers) | Compose across hosts; agent can connect outward | GPL-3.0 | **Not now.** It would be a second writer beside `patfixit.sh` |
-| [Pulse](https://github.com/rcourtman/Pulse) | Proxmox monitoring | MIT | **Keep in mind** if the Proxmox adapter grows |
-| [Arcane](https://github.com/getarcaneapp/arcane) | Docker management | BSD-3-Clause | **No**, overlaps Portainer |
+| Database | **PostgreSQL** | SQLite | A separate database role can be limited to *adding* audit entries, and it can hold the job queue. SQLite is simpler, and the fallback if memory is tight |
+| Queue and cache | **None extra** | Redis | PostgreSQL is enough at this size |
+| Jobs | Worker inside the core | Celery | One process to run |
+| Live updates | **Server-sent events** | WebSocket | One direction is enough, and it reconnects by itself. WebSocket only for a terminal |
+| Terminal | **Termix**, xterm.js if built later | - | See above |
+| Login | Passkeys with a one-time code as fallback, from known libraries | Authentik, Authelia | No extra service for a few users. OpenID Connect can be added |
+| Host access | SSH and the host gate | Ansible, own agent | Ansible is good for setup, but gives the core full shell rights |
+| Speech | The phone's own recognizer, on the device | Whisper server | Audio stays on the phone |
+| AI | Small provider interface | Agent frameworks | Only reads and suggests |
+| Alerts | **ntfy** | Own push service | In use already, with apps for both phones |
 
-## Phone: Expo/React Native or PWA
+## 3. Integrations
 
-| | For | Against |
-|---|---|---|
-| **PWA** | No store, no yearly fee, one code base, instant updates | Weaker background use and speech recognition; must be added to the home screen by hand on iOS |
-| **Expo** (SDK 58, React Native 0.88) | Native terminal keyboard, secure storage, on-device speech | Apple fee for store or TestFlight use†, app review, SDK upgrades several times a year |
+Every adapter has the same small shape: check, list, details, and named actions if any. It has its own limited credential and time limit. One that fails shows "unavailable" and stops nothing else.
 
-**Decision: PWA first.** Termix's native app covers the terminal. Expo stays the choice if an own app is ever needed; the gate is in the [roadmap](ROADMAP.md#phase-7-own-native-app-only-if-needed).
-
-## Web: Next.js or Vite
-
-| | For | Against |
-|---|---|---|
-| Next.js | Server rendering, large ecosystem | A second server next to the API; strengths do not matter behind a login |
-| **React with Vite** | Static files served by Core; one process less to secure | No server rendering |
-
-**Decision: React with Vite and TypeScript.** The API client is generated from OpenAPI.
-
-## Backend: FastAPI or NestJS
-
-| | For | Against |
-|---|---|---|
-| **FastAPI** | Small, OpenAPI built in, same language as the agent, good for many API calls at once | Types are checked by tools, not by the language |
-| NestJS | One language with the web app; firm structure | More framework than this service needs; the agent would need Node on each host |
-
-**Decision: FastAPI**, with SQLAlchemy and Alembic. If you only want to maintain TypeScript, NestJS is a fair alternative and the design stays the same.
-
-## Data
-
-| | For | Against | Decision |
+| App | Interface | First version | Notes |
 |---|---|---|---|
-| **PostgreSQL** | Safe parallel jobs (`SKIP LOCKED`), strict permissions for the audit table, solid backup tools | One more container | **Yes** |
-| SQLite | No server | One writer at a time; no permissions per table | No |
-| Redis | Fast queue and messaging | Another store to secure and back up; Fleet's load does not need it | **No** |
+| Docker | Through `patfixit.sh` and the gate | Status, logs, deploy, update | No Docker socket in Fleet |
+| Proxmox VE | REST API with tokens | Read: guests, storage, backups. Later start and stop | Token with `PVEAuditor`, plus `VM.PowerMgmt` later. Rights must be set on the user **and** the token. Token consoles reportedly need 9.0.13 or newer |
+| Nginx Proxy Manager | REST API with a schema in its source | Read: hosts, certificate expiry | Login uses an account, so make a separate one with view rights |
+| Cloudflare | Documented API | Read: DNS records, tunnel state | Token for one zone, read-only |
+| Beszel | PocketBase API | Read: current load, alerts | Not promised to stay stable. Test each version |
+| Uptime Kuma | `/metrics` with an API key | Read: up or down | The full interface is internal. Don't build on it |
+| Portainer | Documented API | Link only | Would overlap with PatFixIt |
+| Homarr | API in 1.x | Link; Fleet as a tile on its board | It is a dashboard itself |
+| Home Assistant | REST API with a token | Later: offer SAFE state and alerts | Its tokens have the full rights of their user |
+| Immich | Documented API with limited keys | Version and health | Content isn't Fleet's business |
+| Nextcloud | Status page, server info | Version, maintenance mode | Same |
+| Activepieces | Webhooks | Send events out | Incoming events can never start an action |
 
-## Terminal
-
-| | For | Against |
-|---|---|---|
-| [xterm.js](https://github.com/xtermjs/xterm.js) | The standard web terminal, MIT | Only the screen. SSH, keys, sessions and reconnecting would be ours |
-| **Termix** | All of that, plus phone apps | See the advisories above |
-| Guacamole (in the catalog) | Also RDP and VNC | Weak on phones† |
-
-**Decision: Termix.** xterm.js only if Termix fails its check and Fleet needs its own terminal.
-
-## Login
-
-| | For | Against |
-|---|---|---|
-| **[Pocket ID](https://github.com/pocket-id/pocket-id)** | Passkeys only, so always strong login; light; certified OpenID Connect; BSD-2-Clause | No passwords, LDAP or SAML; small project |
-| Authentik | Many methods, flows and policies | Asks for 2 CPU cores and 2 GB RAM; more to configure and patch |
-| Keycloak | Proven in large companies | About 1.25 GB RAM base; built for bigger needs |
-| Own login code | No extra service | The riskiest code to write yourself |
-
-**Decision: Pocket ID.** Fleet uses standard OpenID Connect, so changing later means new settings, not new code. **Check in Phase 1:** that a forced new passkey check returns a trustworthy `auth_time`, because approvals depend on it. Its changelog shows this feature exists and was recently fixed.
-
-## Remaining choices
-
-| Need | Decision | Why |
-|---|---|---|
-| Live updates | Server-Sent Events | One direction is enough; works through proxies |
-| Background jobs | Table in PostgreSQL | A job and its audit line are saved together |
-| Notifications | ntfy | Already in PatFixIt; has phone apps |
-| Speech | Keyboard dictation first, then `expo-speech-recognition` if needed | See [VOICE-COMMANDS.md](VOICE-COMMANDS.md) |
-| AI | Exchangeable provider: local (Ollama) or cloud | You decide if data may leave the house |
-| Agent | Python standard library | Nothing to install on most Debian-based hosts† |
+**Order:** Docker through PatFixIt, Proxmox, Uptime Kuma, Beszel, Nginx Proxy Manager, Cloudflare. The others are links until someone needs more. Interfaces for Cloudflare, Homarr, Home Assistant, Immich, Nextcloud, Activepieces and Portainer are from general knowledge and have to be checked when each adapter is built.
 
 ## Sources
 
-[Termix](https://github.com/Termix-SSH/Termix) · [Termix advisories](https://github.com/Termix-SSH/Termix/security/advisories) · [Termix Mobile](https://github.com/Termix-SSH/Mobile) · [Beszel REST API](https://www.beszel.dev/guide/rest-api) · [Uptime Kuma API](https://github.com/louislam/uptime-kuma/wiki/Internal-API) · [Portainer roles](https://docs.portainer.io/sts/advanced/kubernetes-roles-and-bindings) · [Expo SDK 58](https://expo.dev/changelog/sdk-58) · [Authentik requirements](https://docs.goauthentik.io/install-config/install/docker-compose/) · [Keycloak sizing](https://www.keycloak.org/high-availability/single-cluster/concepts-memory-and-cpu-sizing) · [Proxmox permissions](https://pve.proxmox.com/pve-docs/chapter-pveum.html)
+- Termix: [repository](https://github.com/Termix-SSH/Termix), [releases](https://github.com/Termix-SSH/Termix/releases), [iOS app](https://apps.apple.com/app/id6752672071)
+- Termix flaws: [CVE-2025-59951](https://www.tenable.com/cve/CVE-2025-59951), [CVE-2026-45743](https://www.sentinelone.com/vulnerability-database/cve-2026-45743/), [CVE-2026-45744](https://www.tenable.com/cve/CVE-2026-45744), [CVE-2026-45748](https://osv.dev/vulnerability/CVE-2026-45748), [CVE-2026-53548](https://osv.dev/vulnerability/CVE-2026-53548), [CVE-2026-79761](https://www.sentinelone.com/vulnerability-database/cve-2026-79761/)
+- Komodo: [connecting servers](https://komo.do/docs/setup/connect-servers), [comparison with Portainer](https://lumadock.com/tutorials/portainer-vs-komodo)
+- Beszel: [security](https://www.beszel.dev/guide/security), [REST API](https://www.beszel.dev/guide/rest-api)
+- Pulse: [repository](https://github.com/rcourtman/Pulse)
+- Uptime Kuma: [internal API](https://github.com/louislam/uptime-kuma/wiki/Internal-API)
+- Nginx Proxy Manager: [API schema](https://github.com/NginxProxyManager/nginx-proxy-manager/tree/develop/backend/schema)
+- Proxmox: [token rights and consoles](https://community.royalapps.com/t/royalts-proxmox-module-auth-methods/2350)
+- Expo: [Apple's free and paid programme](https://expo.dev/blog/apple-developer-program-explained-free-vs-paid), [speech recognition](https://github.com/jamsch/expo-speech-recognition)
