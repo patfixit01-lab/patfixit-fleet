@@ -84,6 +84,8 @@ class Browser:
         assert self.password(name, password).status_code == 200
         self.secret = self.call("POST", "/auth/totp/enroll").json()["secret"]
         r = self.call("POST", "/auth/totp/verify", {"code": self.code(-1)})
+        if r.status_code == 401:  # the clock went on to the next code in between
+            r = self.call("POST", "/auth/totp/verify", {"code": self.code(-1)})
         assert r.status_code == 200, r.text
         return r.json()
 
