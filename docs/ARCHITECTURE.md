@@ -11,6 +11,7 @@ Status: **proposal, 25 December 2026. Nothing here is built or approved.**
 | [MOBILE-APPLICATION.md](MOBILE-APPLICATION.md) | Phone: web app first, native app later |
 | [VOICE-COMMANDS.md](VOICE-COMMANDS.md) | Dictation that can't run anything |
 | [ROADMAP.md](ROADMAP.md) | Phases, size, risks, decisions |
+| [BUILD-PROMPT.md](BUILD-PROMPT.md) | Prompt for building Fleet with an AI assistant, one approved phase at a time |
 
 ## The proposal in short
 
