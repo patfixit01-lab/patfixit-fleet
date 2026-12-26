@@ -47,6 +47,14 @@ gate() { sudo -u patfixit-fleet env SSH_ORIGINAL_COMMAND="$1" /usr/local/lib/pat
 [[ $(gate containers) != *POSTGRES* ]] || fail "environment variables are shown"
 refuses sudo -u patfixit-fleet sudo -n /usr/local/lib/patfixit-fleet/collect host
 refuses sudo -u patfixit-fleet sudo -n /bin/sh -c id
+[[ $(sudo stat -c '%U %a' /usr/local/lib/patfixit-fleet/{act,patfixit.sh,engine.json} | sort -u) == $'root 644\nroot 755' ]] || fail "someone else can change the programs"
+refuses sudo -u patfixit-fleet sudo -n /usr/local/lib/patfixit-fleet/act extra
+refuses sudo -u patfixit-fleet sudo -n /usr/local/lib/patfixit-fleet/patfixit.sh version
+ask() { sudo -u patfixit-fleet env SSH_ORIGINAL_COMMAND=act /usr/local/lib/patfixit-fleet/gate <<< "$1"; }
+id32=$(openssl rand -hex 16)
+[[ $(ask "{\"do\":\"start\",\"op\":\"$id32\",\"action\":\"shell\",\"target\":\"id\"}") == *error* ]] || fail "an unknown action was taken"
+[[ $(ask "{\"do\":\"start\",\"op\":\"$id32\",\"action\":\"container.stop\",\"target\":\"patfixit-fleet-db-1\"}") == *"Fleet itself"* ]] || fail "Fleet can stop itself"
+[[ $(ask '{"do":"apps"}') == *'"engine": "PatFixIt '*jellyfin* ]] || fail "no app catalog"
 refuses sudo -u patfixit-fleet tee -a /var/lib/patfixit-fleet/.ssh/authorized_keys < /dev/null
 
 step "Back up, change, restore"
@@ -81,7 +89,7 @@ refuses sudo ./install.sh setup-code
 step "Disconnect the server"
 sudo /usr/local/lib/patfixit-fleet/remove
 if id patfixit-fleet 2> /dev/null; then fail "the account is still there"; fi
-[[ ! -e /usr/local/lib/patfixit-fleet && ! -e /etc/sudoers.d/patfixit-fleet && ! -e /var/lib/patfixit-fleet ]] || fail "something was left"
+[[ ! -e /usr/local/lib/patfixit-fleet && ! -e /etc/sudoers.d/patfixit-fleet && ! -e /var/lib/patfixit-fleet && ! -e /var/lib/patfixit-fleet-ops ]] || fail "something was left"
 
 step "Remove, keep data, come back"
 sudo ./install.sh uninstall --yes

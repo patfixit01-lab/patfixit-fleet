@@ -1,6 +1,7 @@
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, ApiError, type Me, whenLoggedOut } from "./api";
+import { ActivityPage } from "./control";
 import { Login, OneTimeCode, Register, Setup } from "./login";
 import { AccountPage, AuditPage, OverviewPage, UsersPage } from "./pages";
 import { ServersPage } from "./servers";
@@ -9,7 +10,7 @@ import "./style.css";
 
 type Theme = "dark" | "light";
 const savedTheme = (): Theme => { try { return localStorage.getItem("theme") === "light" ? "light" : "dark"; } catch { return "dark"; } };
-const PAGES = { overview: "Overview", servers: "Servers", users: "Users", audit: "Audit log", account: "Account" };
+const PAGES = { overview: "Overview", servers: "Servers", activity: "Activity", users: "Users", audit: "Audit log", account: "Account" };
 type Page = keyof typeof PAGES;
 const pageFromUrl = (): Page => { const p = location.hash.slice(1).split("/")[0]!; return p in PAGES ? (p as Page) : "overview"; };
 const detailFromUrl = () => location.hash.split("/")[1] ?? "";
@@ -67,6 +68,7 @@ function App() {
       <main key={shown + detail}>
         {shown === "overview" && <OverviewPage me={me} />}
         {shown === "servers" && <ServersPage me={me} detail={detail} />}
+        {shown === "activity" && <ActivityPage detail={detail} />}
         {shown === "users" && <UsersPage />}
         {shown === "audit" && <AuditPage />}
         {shown === "account" && <AccountPage me={me} theme={

@@ -15,6 +15,7 @@ from .auth import (
     Admin,
     CurrentSession,
     Db,
+    Reader,
     check_limit,
     clear_attempts,
     client_ip,
@@ -223,6 +224,23 @@ def verify_code(body: Code, s: Pending, request: Request, response: Response, db
     return _finish_login(db, request, response, s, user, "one-time code") | {"recovery_codes": codes}
 
 
+@router.post("/auth/fresh-code", status_code=204)
+def fresh_code(body: Code, s: CurrentSession, request: Request, db: Db) -> None:
+    """Risky actions need a new code, so that an unlocked phone or a stolen session is not enough."""
+    ip, user = client_ip(request), _lock_user(db, s.user_id)
+    check_limit(db, "code", ip, user.username)
+    step = totp_step(decrypt(user.totp_secret, _context(user)), body.code.strip().replace(" ", ""),
+                     user.totp_last_step) if user.totp_secret else None
+    if step is None:
+        count_attempt(db, "code", ip, user.username)
+        audit.write(db, user.username, ip, "code.fresh", result="refused")
+        db.commit()
+        raise problem(401, "bad_code", "This code is wrong or was used already. Wait for the next one.")
+    user.totp_last_step, s.code_at = step, now()
+    clear_attempts(db, "code", ip, user.username)
+    db.commit()
+
+
 @router.post("/auth/recovery")
 def recovery(body: Code, s: Pending, request: Request, response: Response, db: Db) -> dict[str, Any]:
     ip = client_ip(request)
@@ -252,6 +270,7 @@ def _finish_login(db: Session, request: Request, response: Response, old: LoginS
     db.delete(old)
     db.execute(delete(LoginSession).where(LoginSession.expires_at < now()))
     s = start_session(db, request, response, user, "full")
+    s.code_at = now() if how == "one-time code" else None
     audit.write(db, user.username, ip, "login", how)
     db.commit()
     return me(s)
@@ -309,11 +328,11 @@ def change_password(body: NewPassword, s: CurrentSession, request: Request, db: 
 
 # ------------------------------------------------------------------- Dashboard
 @router.get("/overview")
-def overview(s: CurrentSession, db: Db) -> dict[str, Any]:
+def overview(c: Reader, db: Db) -> dict[str, Any]:
     """Only what Fleet really knows. A number is null when nothing can tell it, never zero."""
     waiting = None
     numbers = overview_numbers(db)
-    if s.user.role == "admin":
+    if c.role == "admin":
         waiting = db.scalar(select(func.count()).select_from(User).where(User.status == "pending"))
     else:
         numbers["waiting"] = None

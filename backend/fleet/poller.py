@@ -22,6 +22,7 @@ HOST_EVERY, CONTAINERS_EVERY, METRIC_EVERY = 10, 30, 60
 OFFLINE_AFTER = timedelta(seconds=45)
 MAX_ANSWER = 1024 * 1024
 ACCOUNT = "patfixit-fleet"
+look_again: set[int] = set()  # servers where an action just ended: read their containers right away
 logging.getLogger("asyncssh").setLevel(logging.ERROR)
 
 
@@ -46,11 +47,14 @@ def key_context(host_id: int) -> str:
     return f"host:{host_id}"
 
 
+def target_of(h: Host) -> Target:
+    return Target(id=h.id, name=h.name, address=h.address, port=h.port, host_key=h.host_key,
+                  private_key=decrypt(h.private_key, key_context(h.id)))
+
+
 def load_targets() -> dict[int, Target]:
     with Session(get_engine()) as db:
-        return {h.id: Target(id=h.id, name=h.name, address=h.address, port=h.port, host_key=h.host_key,
-                             private_key=decrypt(h.private_key, key_context(h.id)))
-                for h in db.scalars(select(Host).where(Host.status == "active"))}
+        return {h.id: target_of(h) for h in db.scalars(select(Host).where(Host.status == "active"))}
 
 
 async def connect(t: Target) -> asyncssh.SSHClientConnection:
@@ -72,11 +76,14 @@ async def connect(t: Target) -> asyncssh.SSHClientConnection:
         raise Trouble("No answer over SSH.") from e
 
 
-async def ask(connection: asyncssh.SSHClientConnection, word: str, seconds: float) -> bytes:
+async def ask(connection: asyncssh.SSHClientConnection, word: str, seconds: float, say: bytes = b"") -> bytes:
     """One fixed word, one answer, never more than 1 MB of it in memory."""
     async def read() -> bytes:
         process: Any  # bytes, although the library declares text
         async with connection.create_process(word, encoding=None, stderr=asyncssh.DEVNULL) as process:
+            if say:
+                process.stdin.write(say)
+                process.stdin.write_eof()
             data = b""
             while chunk := await process.stdout.read(65536):
                 data += chunk
@@ -144,7 +151,8 @@ async def watch(t: Target) -> None:
                     metric = {k: data[k] for k in ("cpu", "memory", "disk", "temperature")}
                     next_metric = now + METRIC_EVERY
                 await run_in_threadpool(save, t.id, {"system": data, "seen_at": datetime.now(UTC), "error": ""}, metric)
-                if now >= next_containers:
+                if now >= next_containers or t.id in look_again:
+                    look_again.discard(t.id)
                     found = parse(ContainerReport, await ask(connection, "containers", 45))
                     await run_in_threadpool(save, t.id, {"containers": found.model_dump(),
                                                          "containers_at": datetime.now(UTC)})
@@ -163,7 +171,14 @@ async def watch(t: Target) -> None:
                 log.error("server %s: %s", t.id, type(e).__name__)
             pause = HOST_EVERY if not failures else min(60, HOST_EVERY * failures)
             # Early on, look twice quickly: CPU needs two reports.
-            await asyncio.sleep(2 if old and next_metric == 0 else max(1, started + pause - time.monotonic()))
+            if old and next_metric == 0:
+                await asyncio.sleep(2)
+                continue
+            while True:
+                rest = started + pause - time.monotonic()
+                await asyncio.sleep(min(1, max(0.1, rest)))
+                if rest <= 1 or (t.id in look_again and not failures):
+                    break
     finally:
         if connection:
             connection.abort()

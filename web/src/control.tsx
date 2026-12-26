@@ -1,0 +1,239 @@
+/** Everything that changes a server: buttons, the question before, live output, apps, logs and the activity list. */
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { type Action, api, ApiError, type AppList, type Container, type HostDetails, type Operation } from "./api";
+import { message, Notice, useLoad, when } from "./ui";
+
+interface Control { can: (action: string) => Action | undefined; ask: (action: string, target?: string) => void; busy: boolean }
+const Context = createContext<Control>({ can: () => undefined, ask: () => undefined, busy: false });
+
+export function ControlArea({ host, children }: { host: HostDetails; children: ReactNode }) {
+  const { data: actions } = useLoad<Action[]>("/actions");
+  const recent = useLoad<Operation[]>(`/operations?host_id=${host.id}`, 3);
+  const [asked, setAsked] = useState<{ action: Action; target: string }>();
+  const [shown, setShown] = useState<string>();
+  const [mine, setMine] = useState<string>();  // started here: scroll to its result
+  const usable = host.control && host.status === "active";
+  const running = recent.data?.find((o) => o.status === "queued" || o.status === "running");
+  // An action that someone else started shows up here as well.
+  useEffect(() => { if (running) setShown((s) => s ?? running.id); }, [running]);
+  const can = (name: string) => (usable ? actions?.find((a) => a.action === name) : undefined);
+  const general = usable ? actions?.filter((a) => !a.target) ?? [] : [];
+  const reload = recent.reload;
+  const started = useCallback((id: string) => { setAsked(undefined); setMine(id); setShown(id); void reload(); }, [reload]);
+  return (
+    <Context.Provider value={{ can, busy: !!running, ask: (name, target = "") => {
+      const action = can(name);
+      if (action) setAsked({ action, target });
+    } }}>
+      {general.length > 0 && (
+        <section className="control" aria-label="Control">
+          {general.map((a) => <button key={a.action} className={a.action === "host.poweroff" ? "danger" : ""} disabled={!!running}
+            onClick={() => setAsked({ action: a, target: "" })}>{a.label}</button>)}
+        </section>
+      )}
+      {!host.control && host.status === "active" && (
+        <Notice kind="warn">Fleet can only look at this server. To control it, use "Add server" again and choose "Look and control".</Notice>
+      )}
+      {asked && <Question host={host} {...asked} close={() => setAsked(undefined)} started={started} />}
+      {shown && <Live key={shown} id={shown} jump={shown === mine} close={() => setShown(undefined)} ended={reload} />}
+      {children}
+    </Context.Provider>
+  );
+}
+
+function Question({ host, action, target, close, started }:
+  { host: HostDetails; action: Action; target: string; close: () => void; started: (id: string) => void }) {
+  const box = useRef<HTMLDialogElement>(null);
+  const [code, setCode] = useState("");
+  const [needed, setNeeded] = useState(false);
+  const [bad, setBad] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (!box.current?.open) box.current?.showModal(); }, []);
+  const go = async () => {
+    if (busy) return;
+    setBusy(true); setBad("");
+    try {
+      if (needed) { await api("POST", "/auth/fresh-code", { code }); setNeeded(false); setCode(""); }
+      const op = await api<Operation>("POST", `/hosts/${host.id}/operations`, { action: action.action, target });
+      started(op.id);
+      return;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "code_needed") setNeeded(true); else setBad(message(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <dialog ref={box} onClose={close} aria-labelledby="question">
+      <form method="dialog" onSubmit={(e) => { e.preventDefault(); void go(); }}>
+        <h2 id="question">{action.label}{target && `: ${target}`}</h2>
+        <p>On <strong>{host.name}</strong> ({host.address}). {action.effect}</p>
+        {needed && (
+          <label className="field"><span>New code from your authenticator app</span>
+            <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" autoFocus required />
+            <small>Risky actions need a code from the last 5 minutes.</small></label>
+        )}
+        <Notice>{bad}</Notice>
+        <div className="row">
+          <button type="button" onClick={() => box.current?.close()}>Cancel</button>
+          <button className="primary" disabled={busy}>{busy ? "Please wait" : action.label}</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+const TONE: Record<Operation["status"], [string, string]> = {
+  queued: ["warn", "Starting"], running: ["warn", "Running"], succeeded: ["good", "Done"], failed: ["bad", "Failed"], unknown: ["bad", "Not known"],
+};
+const isOpen = (o: Operation) => o.status === "queued" || o.status === "running";
+
+function Status({ op }: { op: Operation }) {
+  return <span className={`state ${TONE[op.status][0]}`}>{TONE[op.status][1]}</span>;
+}
+
+/** Output that grows while the action runs. */
+function Live({ id, close, ended, jump = false }: { id: string; jump?: boolean; close?: () => void; ended?: () => void }) {
+  const [op, setOp] = useState<Operation>();
+  const [bad, setBad] = useState("");
+  const end = useRef<HTMLPreElement>(null);
+  const top = useRef<HTMLElement>(null);
+  useEffect(() => { if (jump) top.current?.scrollIntoView({ block: "center" }); }, [jump]);
+  useEffect(() => {
+    let on = true, timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      let again = true;
+      try {
+        const next = await api<Operation>("GET", `/operations/${id}`, undefined, true);
+        if (!on) return;
+        setOp(next); setBad(""); again = isOpen(next);
+        if (!again) ended?.();
+      } catch (e) { if (on) setBad(message(e)); again = !(e instanceof ApiError && [401, 404].includes(e.status)); }
+      if (on && again) timer = setTimeout(load, 1000);
+    };
+    void load();
+    return () => { on = false; clearTimeout(timer); };
+  }, [id, ended]);
+  useEffect(() => { const e = end.current; if (e) e.scrollTop = e.scrollHeight; }, [op?.output]);
+  return (
+    <section className="live" aria-live="polite" ref={top}>
+      <Notice>{bad}</Notice>
+      {op && (
+        <>
+          <div className="row"><strong>{op.label}{op.target && `: ${op.target}`}</strong><Status op={op} />
+            {close && !isOpen(op) && <button onClick={close}>Close</button>}</div>
+          {op.note && op.note !== "Done" && <p>{op.note}</p>}
+          {op.output && <pre ref={end} tabIndex={0}>{op.output}</pre>}
+          {isOpen(op) && !op.output && <p className="dim">Waiting for the first message. You can leave this page, it goes on.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function ContainerButtons({ c, hostId }: { c: Container; hostId: number }) {
+  const { can, ask, busy } = useContext(Context);
+  const [logs, setLogs] = useState(false);
+  if (!can("container.start") || c.project === "patfixit-fleet") return null;
+  const names = c.state === "running" || c.state === "restarting" ? ["container.restart", "container.stop"] : ["container.start"];
+  return (
+    <>
+      <div className="buttons">
+        {names.map((n) => can(n) && <button key={n} disabled={busy} aria-label={`${can(n)!.label} ${c.name}`} onClick={() => ask(n, c.name)}>{can(n)!.label}</button>)}
+        <button aria-expanded={logs} aria-label={`Logs of ${c.name}`} onClick={() => setLogs(!logs)}>{logs ? "Hide logs" : "Logs"}</button>
+      </div>
+      {logs && <Logs path={`/hosts/${hostId}/containers/${encodeURIComponent(c.name)}/logs`} />}
+    </>
+  );
+}
+
+function Logs({ path }: { path: string }) {
+  const { data, error, reload } = useLoad<{ text: string }>(path);
+  const box = useRef<HTMLPreElement>(null);
+  useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [data]);
+  return (
+    <div className="logs">
+      <Notice>{error}</Notice>
+      {data ? <pre ref={box} tabIndex={0}>{data.text || "No messages."}</pre> : !error && <p className="dim">Loading</p>}
+      <button onClick={() => reload()}>Load again</button>
+    </div>
+  );
+}
+
+export function FailedServices({ names }: { names: string[] }) {
+  const { can, ask, busy } = useContext(Context);
+  const units = names.filter((n) => n.endsWith(".service"));
+  if (!can("service.restart") || !units.length) return null;
+  return <section className="control" aria-label="Failed services">{units.map((n) =>
+    <button key={n} disabled={busy} onClick={() => ask("service.restart", n)}>Restart {n}</button>)}</section>;
+}
+
+export function Apps({ host }: { host: HostDetails }) {
+  const { can, ask, busy } = useContext(Context);
+  const allowed = !!can("app.update");
+  return allowed ? <AppsList host={host} can={can} ask={ask} busy={busy} /> : null;
+}
+
+function AppsList({ host, can, ask, busy }: { host: HostDetails } & Control) {
+  const { data, error, reload } = useLoad<AppList>(`/hosts/${host.id}/apps`);
+  const [search, setSearch] = useState("");
+  const [all, setAll] = useState(false);
+  const before = useRef(busy);
+  useEffect(() => { if (before.current && !busy) void reload(true); before.current = busy; }, [busy, reload]);
+  const match = (a: AppList["apps"][number]) => `${a.name} ${a.description}`.toLowerCase().includes(search.toLowerCase());
+  const installed = data?.apps.filter((a) => a.deployed) ?? [];
+  const others = data?.apps.filter((a) => !a.deployed && match(a)) ?? [];
+  return (
+    <>
+      <h2>Apps</h2>
+      <Notice>{error}</Notice>
+      {!data && !error && <p className="dim">Asking PatFixIt on the server</p>}
+      {data && !installed.length && <p>PatFixIt has not installed an app here yet.</p>}
+      <ul className="list">
+        {installed.map((a) => {
+          const c = host.containers.find((x) => x.name === `patfixit_${a.name}`);
+          const open = a.port && c?.state === "running" && c.ports.includes(`0.0.0.0:${a.port}->`);
+          return (
+            <li key={a.name}>
+              <div className="grow"><strong>{a.name}</strong><small>{a.description}{c && `, ${c.health || c.state}`}</small></div>
+              {open && <a className="button" href={`http://${host.address}:${a.port}`} target="_blank" rel="noreferrer">Open</a>}
+              {["app.update", "app.remove"].map((n) => can(n) && <button key={n} disabled={busy} aria-label={`${can(n)!.label} ${a.name}`}
+                onClick={() => ask(n, a.name)}>{can(n)!.label}</button>)}
+            </li>
+          );
+        })}
+      </ul>
+      {data && can("app.deploy") && (all ? (
+        <>
+          <h2>Install an app</h2>
+          <input type="search" aria-label="Search apps" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <ul className="list">{others.map((a) => (
+            <li key={a.name}><div className="grow"><strong>{a.name}</strong><small>{a.description}</small></div>
+              <button disabled={busy} aria-label={`Install ${a.name}`} onClick={() => ask("app.deploy", a.name)}>Install</button></li>
+          ))}</ul>
+        </>
+      ) : <button className="spaced" onClick={() => setAll(true)}>Install an app ({data.apps.length - installed.length} available)</button>)}
+      {data && <p className="dim">{data.engine}</p>}
+    </>
+  );
+}
+
+export function ActivityPage({ detail }: { detail: string }) {
+  const { data, error } = useLoad<Operation[]>("/operations", 5);
+  if (/^[0-9a-f]{32}$/.test(detail)) return <><a href="#activity">All activity</a><Live id={detail} /></>;
+  return (
+    <>
+      <h1>Activity</h1>
+      <Notice>{error}</Notice>
+      {data?.length === 0 && <p>Nothing was done yet. Open a server to control it.</p>}
+      <ul className="list">
+        {data?.map((o) => (
+          <li key={o.id}>
+            <div className="grow"><a href={`#activity/${o.id}`}><strong>{o.label}{o.target && `: ${o.target}`}</strong></a>
+              <small>{o.host}, {o.by}, {when(o.created_at)}{o.note && o.note !== "Done" && `. ${o.note}`}</small></div>
+            <Status op={o} />
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}

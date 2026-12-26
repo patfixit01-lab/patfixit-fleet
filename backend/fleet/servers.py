@@ -18,7 +18,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from . import audit
-from .auth import Admin, CurrentSession, Db, check_limit, client_ip, count_attempt, now, problem
+from .auth import Admin, Db, Reader, check_limit, client_ip, count_attempt, now, problem
 from .config import get_settings
 from .models import Host, JoinCode, Metric
 from .poller import OFFLINE_AFTER, key_context
@@ -29,6 +29,10 @@ router = APIRouter(prefix="/api/v1")
 public = APIRouter()
 AGENT = Path(__file__).parent / "agent"
 MAX_WAITING = 20
+# The version of patfixit.sh that Fleet is tested with. Servers download exactly this file, or nothing.
+ENGINE_COMMIT = "803da3f6dcf055144358526470fd5d62bd3e8c73"
+ENGINE_SHA = "634dfbb5b33eefc319a30392d2d6f09244898a27444507e10005148e18ff63d8"
+ENGINE_URL = f"https://raw.githubusercontent.com/patfixit01-lab/patfixit-homelab/{ENGINE_COMMIT}/patfixit.sh"
 
 
 class Join(BaseModel):
@@ -37,6 +41,11 @@ class Join(BaseModel):
     address: str = Field(max_length=45)
     port: Annotated[int, Field(ge=1, le=65535)]
     host_key: str = Field(max_length=1000)
+    control: bool = False
+
+
+class NewCode(BaseModel):
+    control: bool = False
 
 
 @lru_cache
@@ -65,12 +74,13 @@ def valid_address(value: str) -> str:
 def join_script() -> PlainTextResponse:
     """Holds no secret. It carries the pin of this server's certificate, so nobody can answer in Fleet's place."""
     script = (AGENT / "join.sh").read_text().replace("@ADDRESS@", get_settings().allowed_hosts[0])
-    script = script.replace("@PIN@", certificate_pin())
+    script = script.replace("@PIN@", certificate_pin()).replace("@ENGINE_URL@", ENGINE_URL)
+    script = script.replace("@ENGINE_SHA@", ENGINE_SHA).replace("@ACT@", (AGENT / "act.py").read_text().rstrip())
     return PlainTextResponse(script.replace("@COLLECT@", (AGENT / "collect.py").read_text().rstrip()))
 
 
 @router.post("/hosts/join-code", status_code=201)
-def make_join_code(s: Admin, request: Request, db: Db) -> dict[str, Any]:
+def make_join_code(s: Admin, request: Request, db: Db, body: NewCode | None = None) -> dict[str, Any]:
     code, expires = new_code(), now() + timedelta(minutes=10)
     db.execute(delete(JoinCode).where(JoinCode.expires_at < now()))
     db.add(JoinCode(code_hash=digest(normalize_code(code)), created_by=s.user.username, expires_at=expires))
@@ -78,7 +88,7 @@ def make_join_code(s: Admin, request: Request, db: Db) -> dict[str, Any]:
     db.commit()
     address = get_settings().allowed_hosts[0]
     command = (f"curl -fsSk --pinnedpubkey '{certificate_pin()}' https://{address}:7777/join.sh -o fleet-join.sh"
-               " && sudo bash fleet-join.sh")
+               " && sudo bash fleet-join.sh" + (" --control" if body and body.control else ""))
     return {"code": code, "command": command, "expires_at": expires}
 
 
@@ -112,9 +122,11 @@ def join(body: Join, request: Request, db: Db) -> dict[str, str]:
     key = asyncssh.generate_private_key("ssh-ed25519")
     host.name, host.port, host.host_key = name, body.port, body.host_key
     host.status, host.error, host.system, host.containers, host.seen_at = "waiting", "", None, None, None
+    host.control = body.control
     db.flush()
     host.private_key = encrypt(key.export_private_key().decode(), key_context(host.id))
-    audit.write(db, "server", ip, "host.join", f"{name} ({address}), code from {code.created_by}")
+    audit.write(db, "server", ip, "host.join",
+                f"{name} ({address}), {'control' if body.control else 'look only'}, code from {code.created_by}")
     db.commit()
     return {"key": " ".join(key.export_public_key().decode().split()[:2])}
 
@@ -164,7 +176,7 @@ def show(h: Host, admin: bool, details: bool = False) -> dict[str, Any]:
     listed = (h.containers or {}).get("containers", [])
     data: dict[str, Any] = {
         "id": h.id, "name": h.name, "address": h.address, "status": h.status, "online": online, "seen_at": h.seen_at,
-        "error": h.error, "problems": problems(h, online), "system": h.system,
+        "error": h.error, "control": h.control, "problems": problems(h, online), "system": h.system,
         "docker": (h.containers or {}).get("docker"), "containers_total": len(listed) if h.containers else None,
         "containers_running": sum(c["state"] == "running" for c in listed) if h.containers else None,
     }
@@ -188,8 +200,8 @@ def overview_numbers(db: Session) -> dict[str, Any]:
 
 
 @router.get("/hosts")
-def hosts(s: CurrentSession, db: Db) -> list[dict[str, Any]]:
-    admin = s.user.role == "admin"
+def hosts(c: Reader, db: Db) -> list[dict[str, Any]]:
+    admin = c.role == "admin"
     q = select(Host).order_by((Host.status == "waiting").desc(), Host.name)
     return [show(h, admin) for h in db.scalars(q if admin else q.where(Host.status != "waiting"))]
 
@@ -202,14 +214,14 @@ def _host(db: Session, host_id: int) -> Host:
 
 
 @router.get("/hosts/{host_id}")
-def host(host_id: int, s: CurrentSession, db: Db) -> dict[str, Any]:
+def host(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
     h = _host(db, host_id)
-    if h.status == "waiting" and s.user.role != "admin":
+    if h.status == "waiting" and c.role != "admin":
         raise problem(404, "not_found", "This server doesn't exist.")
     day = now() - timedelta(hours=24)
     rows = db.scalars(select(Metric).where(Metric.host_id == h.id, Metric.at > day).order_by(Metric.at))
     history = [[int(m.at.timestamp()), m.cpu, m.memory, m.disk, m.temperature] for m in rows]
-    return show(h, s.user.role == "admin", details=True) | {"history": history}
+    return show(h, c.role == "admin", details=True) | {"history": history}
 
 
 @router.post("/hosts/{host_id}/approve", status_code=204)
@@ -219,7 +231,7 @@ def approve(host_id: int, s: Admin, request: Request, db: Db) -> None:
         raise problem(409, "not_waiting", "This server isn't waiting for approval.")
     h.status = "active"
     audit.write(db, s.user.username, client_ip(request), "host.approve",
-                f"{h.name} ({h.address}) {fingerprint(h.host_key)}")
+                f"{h.name} ({h.address}) {'control' if h.control else 'look only'}, {fingerprint(h.host_key)}")
     db.commit()
 
 

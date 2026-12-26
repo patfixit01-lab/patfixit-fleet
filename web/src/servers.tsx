@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Container, type Host, type HostDetails, type Me } from "./api";
+import { Apps, ContainerButtons, ControlArea, FailedServices } from "./control";
 import { ago, duration, message, Notice, size, useLoad, when } from "./ui";
 
 const level = (percent: number, warn = 85, bad = 95) => (percent >= bad ? "bad" : percent >= warn ? "warn" : "");
@@ -81,7 +82,7 @@ function WaitingHosts({ hosts, reload }: { hosts: Host[]; reload: () => Promise<
       <ul className="list">
         {hosts.map((h) => (
           <li key={h.id}>
-            <div className="grow"><strong>{h.name}</strong><small>{h.address}, asked {h.created_at && when(h.created_at)}</small>
+            <div className="grow"><strong>{h.name}</strong><small>{h.control ? "Look and control" : "Look only"}, {h.address}, asked {h.created_at && when(h.created_at)}</small>
               <small className="code">{h.fingerprint}</small></div>
             <button className="primary" onClick={() => act("POST", `/hosts/${h.id}/approve`)}>Approve</button>
             <button onClick={() => act("DELETE", `/hosts/${h.id}`)}>Refuse</button>
@@ -102,9 +103,10 @@ function Copy({ text }: { text: string }) {
 function AddServer() {
   const [join, setJoin] = useState<{ code: string; command: string; expires_at: string }>();
   const [bad, setBad] = useState("");
+  const [control, setControl] = useState(true);
   const { data, reload } = useLoad<Host[]>("/hosts", 3);
   const [known, setKnown] = useState<number[]>();
-  const make = async () => { try { setJoin(await api("POST", "/hosts/join-code")); setBad(""); } catch (e) { setBad(message(e)); } };
+  const make = async () => { try { setJoin(await api("POST", "/hosts/join-code", { control })); setBad(""); } catch (e) { setBad(message(e)); } };
   useEffect(() => { if (data && !known) setKnown(data.filter((h) => h.status !== "waiting").map((h) => h.id)); }, [data, known]);
   const waiting = data?.filter((h) => h.status === "waiting") ?? [];
   const fresh = data?.filter((h) => h.status !== "waiting" && known && !known.includes(h.id)) ?? [];
@@ -115,7 +117,14 @@ function AddServer() {
       <Notice>{bad}</Notice>
       {!join ? (
         <>
-          <p>Fleet gets read access to load, memory, disk, services and containers of that server. It can't change anything there.</p>
+          <fieldset>
+            <legend>What may Fleet do on it?</legend>
+            <label className="check"><input type="radio" name="control" checked={control} onChange={() => setControl(true)} />
+              <span><strong>Look and control</strong><small>Also start, stop and update containers and apps, back up, restart the server.
+                A fixed list of actions, run as root.</small></span></label>
+            <label className="check"><input type="radio" name="control" checked={!control} onChange={() => setControl(false)} />
+              <span><strong>Look only</strong><small>Load, memory, disk, services and containers. It can't change anything.</small></span></label>
+          </fieldset>
           <p>The server needs Linux, SSH and Python 3.9 or later, on the same network or VPN as Fleet.</p>
           <button className="primary" onClick={make}>Make a join code</button>
         </>
@@ -152,8 +161,10 @@ function Details({ id, admin }: { id: number; admin: boolean }) {
       <a href="#servers">All servers</a>
       <div className="row head"><h1>{h.name}</h1><State host={h} /></div>
       <Notice>{error || bad}</Notice>
+      <ControlArea host={h}>
       {h.problems.length > 0 && <ul className="log">{h.problems.map((p) =>
         <li key={p.text} className={`problem single ${p.level}`}><span>{p.text}</span></li>)}</ul>}
+      <FailedServices names={s?.failed_services ?? []} />
       {h.status === "blocked" && <p>If you installed this server again, that is normal: connect it again with "Add server". If you
         didn't, someone else may be answering at this address.</p>}
       {!h.online && h.seen_at && <p className="dim">These are old numbers, from {when(h.seen_at)}.</p>}
@@ -180,16 +191,18 @@ function Details({ id, admin }: { id: number; admin: boolean }) {
           <History rows={h.history} />
         </>
       )}
+      {h.online && <Apps host={h} />}
       <h2>Containers</h2>
       {h.docker === "ok" && h.containers.length > 0 ? (
         <>
           {h.containers.length > 8 && <input type="search" aria-label="Search containers" placeholder="Search" value={search}
             onChange={(e) => setSearch(e.target.value)} />}
-          <ul className="containers">{containers.map((c) => <ContainerRow key={c.name} c={c} />)}</ul>
+          <ul className="containers">{containers.map((c) => <ContainerRow key={c.name} c={c} hostId={h.id} />)}</ul>
           {h.containers_at && <p className="dim">Checked {when(h.containers_at)}, every 30 seconds while the server is online.</p>}
         </>
       ) : <p>{h.docker === "ok" ? "Docker runs, without any container." : h.docker === "missing" ? "Docker isn't installed on this server."
         : h.docker ? "Docker is installed but doesn't answer." : "Not checked yet."}</p>}
+      </ControlArea>
       {admin && (
         <>
           <h2>Disconnect</h2>
@@ -204,7 +217,7 @@ function Details({ id, admin }: { id: number; admin: boolean }) {
 
 const rank = (c: Container) => (c.health === "unhealthy" || c.state === "restarting" ? 0 : c.state !== "running" ? 1 : 2);
 
-function ContainerRow({ c }: { c: Container }) {
+function ContainerRow({ c, hostId }: { c: Container; hostId: number }) {
   const tone = rank(c) === 0 ? "bad" : c.state !== "running" ? "" : "good";
   const text = c.health === "unhealthy" ? "Unhealthy" : c.state === "running" ? (c.health === "healthy" ? "Healthy" : "Running")
     : c.state === "exited" ? `Stopped${c.exit_code ? `, error ${c.exit_code}` : ""}` : c.state;
@@ -215,6 +228,7 @@ function ContainerRow({ c }: { c: Container }) {
       <small className="numbers">{c.cpu !== null && `${c.cpu.toFixed(1)}% CPU`}{c.memory !== null && `, ${size(c.memory)}`}
         {c.restarts > 0 && `, ${c.restarts} restarts`}</small>
       {c.ports && <small className="ports">{c.ports}</small>}
+      <ContainerButtons c={c} hostId={hostId} />
     </li>
   );
 }

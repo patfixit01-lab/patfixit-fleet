@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from . import __version__, poller, servers
+from . import __version__, operations, poller, servers, tokens
 from .api import router
 from .config import get_settings
 from .db import get_engine
@@ -32,9 +32,9 @@ MAX_BODY = 64 * 1024
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    task = asyncio.create_task(poller.supervise()) if get_settings().poll else None
+    tasks = [asyncio.create_task(f()) for f in (poller.supervise, operations.supervise)] if get_settings().poll else []
     yield
-    if task:
+    for task in tasks:
         task.cancel()
 
 
@@ -56,7 +56,8 @@ def blocked(request: Request) -> JSONResponse | None:
     if request.method not in ("GET", "HEAD"):
         # Another website can't send this header or fake its origin.
         origin = request.headers.get("origin")
-        if request.headers.get("x-fleet") != "1" or (origin and origin.lower() != f"https://{host}"):
+        by_token = request.headers.get("authorization", "").startswith("Bearer ")  # can't come from a cookie
+        if (request.headers.get("x-fleet") != "1" and not by_token) or (origin and origin.lower() != f"https://{host}"):
             return error(403, "wrong_origin", "This request did not come from the Fleet page.")
         length = request.headers.get("content-length", "")
         if "transfer-encoding" in request.headers or (length and (not length.isdigit() or int(length) > MAX_BODY)):
@@ -114,6 +115,8 @@ def readyz() -> JSONResponse:
 
 app.include_router(router)
 app.include_router(servers.router)
+app.include_router(operations.router)
+app.include_router(tokens.router)
 app.include_router(servers.public)
 
 

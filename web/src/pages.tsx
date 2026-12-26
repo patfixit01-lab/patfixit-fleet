@@ -1,9 +1,10 @@
 import { type ReactNode, useState } from "react";
 import { api, type Device, type Entry, type Host, type Me, type Overview, type Role, type User } from "./api";
 import { HostGrid } from "./servers";
+import { Tokens } from "./tokens";
 import { Field, Form, message, Notice, useLoad, when } from "./ui";
 
-const ROLE_HELP: Record<Role, string> = { viewer: "can look", operator: "can run approved actions", admin: "can do everything" };
+const ROLE_HELP: Record<Role, string> = { viewer: "can look", operator: "can also run everyday actions", admin: "can do everything" };
 
 function Tile({ label, value, note, tone = "" }: { label: string; value: string | null; note: string; tone?: string }) {
   return (
@@ -147,7 +148,8 @@ const ACTIONS: Record<string, string> = {
   "user.change": "Account changed", "user.reset": "Account reset on the server", "session.end": "Session ended",
   "password.change": "Password changed", "settings.change": "Setting changed", "host.code": "Join code made",
   "host.join": "Server asked to join", "host.approve": "Server approved", "host.remove": "Server removed",
-  "host.blocked": "Server blocked",
+  "host.blocked": "Server blocked", "action.start": "Action started", "action.end": "Action ended", "logs.read": "Logs read",
+  "code.fresh": "New code for an action", "token.create": "API token made", "token.delete": "API token deleted",
 };
 
 export function AuditPage() {
@@ -168,9 +170,9 @@ export function AuditPage() {
       <Notice>{error || bad}</Notice>
       <ul className="log">
         {[...(data?.entries ?? []), ...more].map((e) => (
-          <li key={e.id} className={e.result === "refused" ? "refused" : ""}>
+          <li key={e.id} className={e.result === "ok" ? "" : "refused"}>
             <time dateTime={e.at}>{when(e.at)}</time>
-            <span><strong>{ACTIONS[e.action] ?? e.action}</strong>{e.result === "refused" && " refused"}{e.target && `: ${e.target}`}</span>
+            <span><strong>{ACTIONS[e.action] ?? e.action}</strong>{e.result !== "ok" && ` ${e.result === "unknown" ? "without a known result" : e.result}`}{e.target && `: ${e.target}`}</span>
             <small>{e.actor} from {e.ip}</small>
           </li>
         ))}
@@ -224,6 +226,7 @@ export function AccountPage({ me, theme }: { me: Me; theme: ReactNode }) {
           required value={fresh} onChange={(e) => setFresh(e.target.value)} />
         <Notice kind="good">{done}</Notice>
       </Form>
+      {me.role === "admin" && <Tokens />}
     </>
   );
 }
