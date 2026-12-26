@@ -39,6 +39,23 @@ export interface Operation {
   status: "queued" | "running" | "succeeded" | "failed" | "unknown"; note: string; batch: string; created_at: string; finished_at: string | null; output?: string;
 }
 export interface AppList { engine: string; apps: { name: string; category: string; description: string; deployed: boolean; port: number | null }[] }
+export interface Discovery {
+  policy: { enabled: boolean; minutes: number; onboarding: "ask" | "auto"; notify: boolean; exclude: string[] };
+  at: string | null; errors: Record<string, string>; scanning: boolean; counts: Record<string, number>; modules: string[];
+  unreviewed: number; available: number; unhealthy: number;
+}
+export interface Change { id: number; at: string; host_id: number | null; host: string; change: "baseline" | "new" | "back" | "gone" | "changed"; kind: string; what: string; name: string; detail: string; reviewed_by: string }
+export type Health = "" | "new" | "ok" | "bad" | "gone";
+export interface Integration {
+  item_id: number; id: number | null; host_id: number; host: string; name: string; kind: string; product: string; key: string; version: string; modules: string[];
+  state: "installed" | "available" | "unsupported" | "ignored"; gone: boolean; health: Health; note: string; checked_at: string | null; approved_by: string; approved_at: string | null;
+  address: string; already: boolean; access: string; api: string; depends: string[]; project: string; source: string; twice: boolean;
+  advice: { what: string; on: boolean; text: string }[];
+}
+export interface InventoryItem {
+  id: number; host_id: number | null; host: string; kind: string; what: string; name: string; product: string; modules: string[]; data: Record<string, unknown>;
+  first_seen: string; last_seen: string; gone_at: string | null; ignored: boolean; health: Health; integration_id: number | null; note: string; port: number | null;
+}
 export interface Token { id: number; name: string; scope: "read" | "control"; by: string; created_at: string; expires_at: string; used_at: string | null }
 export interface Entry { id: number; at: string; actor: string; ip: string; action: string; target: string; result: string }
 export interface Device { id: number; ip: string; user_agent: string; last_seen_at: string; current: boolean }

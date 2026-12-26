@@ -2,7 +2,7 @@
 
 One command center for all your self-hosted servers, in the browser on a computer or a phone. See them live, control them, and manage their apps for one customer or many.
 
-> **Version 0.4.** Every app on every server is now on one page, with a command line. Servers that you connected with an older version keep working. [Connect them again](#already-connected-with-an-older-version) to get what is new.
+> **Version 0.5.** Windows servers, and discovery: Fleet finds what runs on your servers and tells you what changed. Servers that you connected with an older version keep working. [Connect them again](#already-connected-with-an-older-version) to get what is new.
 
 ![A server with its control buttons, apps and containers](docs/images/server.png)
 
@@ -13,6 +13,8 @@ One command center for all your self-hosted servers, in the browser on a compute
 | **See** | CPU, memory, disk, temperature, network, services and containers of all servers, live, with a 24-hour chart and a list of what needs a look |
 | **Every app on one page** | All containers of all servers, and apps outside Docker that listen on the network. Found by themselves, with buttons to open, start, stop, restart and read logs |
 | **Command line** | `docker ps`, `docker restart NAME`, `systemctl status NAME`, `journalctl -u NAME`, `df -h` and more, on one or many servers. A [fixed list](docs/SECURITY-AND-OPERATIONS.md#the-command-line), not a shell |
+| **Discovery** | What is new, changed or gone on all servers, other devices in the network, and an [Integrations Center](docs/DISCOVERY.md) where you approve health checks |
+| **Windows** | Windows Server 2019 or later, Windows 10 and 11: state, services, containers, restart. [Differences](docs/WINDOWS.md) |
 | **Services** | List, status, logs, start, stop, restart |
 | **Containers** | Start, stop, restart, logs, details |
 | **Apps** | Install any of the 36 apps in the [PatFixIt](https://github.com/patfixit01-lab/patfixit-homelab) catalog, update with automatic rollback, remove (data stays), open |
@@ -23,7 +25,7 @@ One command center for all your self-hosted servers, in the browser on a compute
 | **API** | Tokens for your own scripts, read-only or with everyday actions. See [the API](docs/API.md) |
 | **People** | Password with one-time code, sign-up with approval, three roles, activity list and audit log |
 
-**Not built yet:** a full terminal, Proxmox, Windows servers, limiting a user to one customer, MCP, and SAFE TO UNPLUG. See [the plan](#the-plan).
+**Not built yet:** a full terminal, managing Proxmox and other apps through their own API, limiting a user to one customer, MCP, and SAFE TO UNPLUG. See [the plan](#the-plan).
 
 ![The command center: one action, many servers](docs/images/command-center.png)
 
@@ -89,7 +91,7 @@ The setup code works for 24 hours. For a new one: `sudo ./install.sh setup-code`
 
 ## Step 5: Connect your servers
 
-Do this for each server, also for the one that Fleet runs on. It needs Linux, SSH and Python 3.9 or later.
+Do this for each server, also for the one that Fleet runs on. It needs Linux with SSH and Python 3.9 or later, or [Windows](docs/WINDOWS.md).
 
 1. In Fleet: **Servers**, **Add server**. Choose **Look and control** or **Look only**, then **Make a join code**.
 2. Copy the command and run it on the server. It shows what it will add, and asks for the join code.

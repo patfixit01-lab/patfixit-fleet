@@ -28,6 +28,10 @@ api $FLEET/hosts/1/containers/patfixit_ntfy/logs      # last 300 lines
 api $FLEET/running                                    # every app on every server
 api $FLEET/hosts/1/services                           # services of one server
 api "$FLEET/hosts/1/containers/patfixit_ntfy/logs?lines=50"
+api $FLEET/discovery                                  # last scan, errors, numbers
+api "$FLEET/discovery/changes?open_only=true"          # what changed and nobody has looked at
+api "$FLEET/inventory?module=Security%20Operations"    # also by kind= and host_id=
+api $FLEET/integrations                               # known apps, their modules and health
 api $FLEET/actions                                    # what this token may start
 
 api -X POST $FLEET/hosts/1/operations -d '{"action": "container.restart", "target": "patfixit_ntfy"}'

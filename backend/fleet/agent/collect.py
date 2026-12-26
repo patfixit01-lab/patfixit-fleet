@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 
-VERSION = 2
+VERSION = 3
 PATH = "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin:/snap/bin"
 
 
@@ -76,7 +76,9 @@ def host():
 FORMAT = "{{json .Name}}\t{{json .Config.Image}}\t{{json .State.Status}}\t" \
          "{{if .State.Health}}{{json .State.Health.Status}}{{else}}\"\"{{end}}\t{{json .RestartCount}}\t" \
          "{{json .State.StartedAt}}\t{{json .State.ExitCode}}\t" \
-         "{{json (index .Config.Labels \"com.docker.compose.project\")}}"
+         "{{json (index .Config.Labels \"com.docker.compose.project\")}}\t" \
+         "{{json (index .Config.Labels \"org.opencontainers.image.source\")}}\t" \
+         "{{json (index .Config.Labels \"com.docker.compose.depends_on\")}}"
 
 
 # Part of the system, or shown elsewhere. Everything else that others can connect to counts as an app.
@@ -110,8 +112,45 @@ def services():
              "ports": sorted(found[n])[:20]} for i, n in enumerate(names)]
 
 
+def network():
+    """This server's own network cards, and the devices it has talked to lately. Sends nothing into the network."""
+    try:
+        cards = json.loads(run("ip", "-j", "addr", "show", timeout=5) or "")
+        seen = json.loads(run("ip", "-j", "-4", "neigh", "show", timeout=5) or "[]")
+    except ValueError:
+        return None, None
+    virtual = re.compile(r"lo|veth.*|docker\d+|br-[0-9a-f]{12}|virbr.*|cni.*|flannel.*|cali.*|tap.*|fw(br|pr|ln).*")
+    own = [{"name": c["ifname"], "mac": c.get("address", ""),
+            "addresses": [a["local"] for a in c.get("addr_info", []) if a.get("scope") == "global" and "local" in a
+                          and not a.get("temporary")][:20]}
+           for c in cards if c.get("ifname") and not virtual.fullmatch(c["ifname"])]
+    names = {c["name"] for c in own}
+    near = [{"ip": n["dst"], "mac": n["lladdr"].lower()} for n in seen if n.get("lladdr") and n.get("dev") in names
+            and not {"FAILED", "INCOMPLETE"} & set(n.get("state", []))]
+    return own[:100], near[:500]
+
+
+def guests():
+    """Machines of Proxmox on this server. Only their names are taken: the files can hold passwords."""
+    found = []
+    for folder, kind, word in (("qemu-server", "vm", "name"), ("lxc", "container", "hostname")):
+        for path in sorted(glob.glob(f"/etc/pve/{folder}/[0-9]*.conf"))[:500]:
+            top = read(path).split("\n[", 1)[0]  # below that are snapshots
+            name = re.search(rf"^{word}:\s*(\S+)", top, re.M)
+            found.append({"id": os.path.basename(path)[:-5], "type": kind, "name": name.group(1) if name else ""})
+    return found if os.path.isdir("/etc/pve") else None
+
+
+def units():
+    text = run("systemctl", "list-units", "--type=service", "--state=running", "--no-legend", "--plain", "--no-pager",
+               timeout=5)
+    return None if text is None else [n for n in (x.split()[0] for x in text.splitlines() if x.split())
+                                      if not re.match(r"(user|getty|serial-getty|sshd|systemd-.*)@", n)][:500]
+
+
 def containers():
-    return dict(docker(), services=services())
+    own, seen = network()
+    return dict(docker(), services=services(), units=units(), interfaces=own, neighbors=seen, guests=guests())
 
 
 def docker():
@@ -123,9 +162,12 @@ def docker():
     found = {}
     if ids.split():
         for line in (run("docker", "inspect", "-f", FORMAT, *ids.split()[:300]) or "").splitlines():
-            name, image, state, health, restarts, started, code, project = (json.loads(x) for x in line.split("\t"))
+            name, image, state, health, restarts, started, code, project, source, depends = (
+                json.loads(x) for x in line.split("\t"))
             found[name.lstrip("/")] = {"name": name.lstrip("/"), "image": image, "state": state, "health": health,
                                        "restarts": restarts, "started_at": started, "exit_code": code,
+                                       "source": source or "",
+                                       "depends": [d.split(":")[0] for d in (depends or "").split(",") if d][:50],
                                        "project": project or "", "ports": "", "cpu": None, "memory": None}
         for line in (run("docker", "ps", "-a", "--format", "{{.Names}}\t{{.Ports}}") or "").splitlines():
             name, _, ports = line.partition("\t")

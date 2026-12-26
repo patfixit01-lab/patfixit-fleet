@@ -220,11 +220,14 @@ def problems(h: Host, online: bool) -> list[dict[str, str]]:
         found.append(("warning", "Docker doesn't answer", "docker"))
     if s.get("failed_services"):
         found.append(("warning", "Failed: " + ", ".join(s["failed_services"][:5]), "services"))
+    for i in h.integrations:
+        if i.health == "bad":
+            found.append(("warning", f"{i.name} doesn't answer on port {i.port}", f"integration {i.id}"))
     if s.get("reboot_required"):
         found.append(("info", "Needs a restart to finish updates", "reboot"))
     if agent_of(h) < AGENT_VERSION:
-        found.append(("info", "Fleet's program there is older and can't do everything. Connect this server again with "
-                      "\"Add server\"", "program"))
+        found.append(("info", "Fleet's program there is older and doesn't find everything. Connect this server again "
+                      "with \"Add server\"", "program"))
     order = {"critical": 0, "warning": 1, "info": 2}
     return [{"level": level, "text": t, "key": key} for level, t, key in sorted(found, key=lambda x: order[x[0]])]
 

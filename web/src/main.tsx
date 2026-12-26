@@ -2,6 +2,7 @@ import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, ApiError, type Me, whenLoggedOut } from "./api";
 import { ActivityPage } from "./control";
+import { DiscoveryPage } from "./discovery";
 import { Login, OneTimeCode, Register, Setup } from "./login";
 import { AccountPage, AuditPage, OverviewPage, UsersPage } from "./pages";
 import { ServersPage } from "./servers";
@@ -14,7 +15,9 @@ type Theme = "dark" | "light";
 const savedTheme = (): Theme => { try { return localStorage.getItem("theme") === "light" ? "light" : "dark"; } catch { return "dark"; } };
 const PAGES = { overview: "Overview", servers: "Servers", command: "Command center", activity: "Activity", users: "Users", audit: "Audit log", account: "Settings" };
 type Page = keyof typeof PAGES;
-const pageFromUrl = (): Page => { const p = location.hash.slice(1).split("/")[0]!; return p in PAGES ? (p as Page) : "overview"; };
+const UNDER: Record<string, Page> = { discovery: "command" };  // pages that are reached from another one
+const pageFromUrl = (): Page => { const p = location.hash.slice(1).split("/")[0]!; return p in PAGES ? (p as Page) : UNDER[p] ?? "overview"; };
+const subFromUrl = () => { const p = location.hash.slice(1).split("/")[0]!; return p in UNDER ? p : ""; };
 const detailFromUrl = () => location.hash.split("/")[1] ?? "";
 
 function App() {
@@ -24,6 +27,7 @@ function App() {
   const [error, setError] = useState("");
   const [page, setPage] = useState<Page>(pageFromUrl);
   const [detail, setDetail] = useState(detailFromUrl);
+  const [sub, setSub] = useState(subFromUrl);
   const [theme, setTheme] = useState<Theme>(savedTheme);
 
   const load = useCallback(async () => {
@@ -35,7 +39,7 @@ function App() {
   }, []);
   useEffect(() => { whenLoggedOut(() => setMe(undefined)); void load(); }, [load]);
   useEffect(() => {
-    const f = () => { setPage(pageFromUrl()); setDetail(detailFromUrl()); scrollTo(0, 0); };
+    const f = () => { setPage(pageFromUrl()); setDetail(detailFromUrl()); setSub(subFromUrl()); scrollTo(0, 0); };
     addEventListener("hashchange", f);
     return () => removeEventListener("hashchange", f);
   }, []);
@@ -67,10 +71,11 @@ function App() {
         <nav aria-label="Main">{pages.map((p) => <a key={p} href={`#${p}`} aria-current={p === shown ? "page" : undefined}>{PAGES[p]}</a>)}</nav>
         <button className="link" onClick={logout}>Log out</button>
       </header>
-      <main key={shown + detail}>
+      <main key={sub ? sub : shown + detail}>
         {shown === "overview" && <OverviewPage me={me} />}
         {shown === "servers" && <ServersPage me={me} detail={detail} />}
-        {shown === "command" && (NAMES.includes(detail) ? <ManyServers start={detail} /> : <CommandCenter />)}
+        {shown === "command" && sub === "discovery" && <DiscoveryPage me={me} detail={detail} />}
+        {shown === "command" && !sub && (NAMES.includes(detail) ? <ManyServers start={detail} /> : <CommandCenter />)}
         {shown === "activity" && <ActivityPage detail={detail} />}
         {shown === "users" && <UsersPage />}
         {shown === "audit" && <AuditPage />}

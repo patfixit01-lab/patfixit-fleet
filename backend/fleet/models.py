@@ -2,7 +2,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import BigInteger, ForeignKey, LargeBinary, String, Text, func
+from sqlalchemy import BigInteger, ForeignKey, Index, LargeBinary, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -106,6 +106,56 @@ class Host(Base):
     containers_at: Mapped[datetime | None] = mapped_column(Time)
     control: Mapped[bool] = mapped_column(default=False)  # chosen on the server, when it joined
     customer: Mapped[str] = mapped_column(String(60), default="")
+    integrations: Mapped[list["Integration"]] = relationship(lazy="selectin", viewonly=True)
+
+
+class Item(Base):
+    """Something that exists on a server, or a device in the network (without a server). Stays for a while when gone."""
+    __tablename__ = "inventory"
+    __table_args__ = (
+        Index("uq_inventory", "host_id", "kind", "name", unique=True, postgresql_nulls_not_distinct=True),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    host_id: Mapped[int | None] = mapped_column(ForeignKey("hosts.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(16))  # server, container, project, service, unit, interface, guest, device
+    name: Mapped[str] = mapped_column(String(200))
+    data: Mapped[Any] = mapped_column(JSONB)
+    first_seen: Mapped[datetime] = mapped_column(Time)
+    last_seen: Mapped[datetime] = mapped_column(Time)
+    gone_at: Mapped[datetime | None] = mapped_column(Time)
+    ignored: Mapped[bool] = mapped_column(default=False)  # someone said no to checking it
+
+
+class Change(Base):
+    __tablename__ = "discovery_events"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    at: Mapped[datetime] = mapped_column(Time, index=True)
+    host_id: Mapped[int | None] = mapped_column(ForeignKey("hosts.id", ondelete="SET NULL"))
+    host_name: Mapped[str] = mapped_column(String(64))
+    change: Mapped[str] = mapped_column(String(16))  # baseline, new, back, gone, changed
+    kind: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[str] = mapped_column(String(300), default="")
+    reviewed_by: Mapped[str] = mapped_column(String(64), default="")
+
+
+class Integration(Base):
+    """An app or a device that an admin allowed Fleet to check. It holds no password."""
+    __tablename__ = "integrations"
+    __table_args__ = (UniqueConstraint("address", "port", name="uq_integration_place"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("inventory.id", ondelete="CASCADE"), unique=True)
+    host_id: Mapped[int | None] = mapped_column(ForeignKey("hosts.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    address: Mapped[str] = mapped_column(String(45))
+    port: Mapped[int]
+    way: Mapped[str] = mapped_column(String(8))  # http, https, tcp
+    path: Mapped[str] = mapped_column(String(100))
+    approved_by: Mapped[str] = mapped_column(String(64))
+    approved_at: Mapped[datetime] = mapped_column(Time)
+    health: Mapped[str] = mapped_column(String(8), default="new")  # new, ok, bad, gone
+    note: Mapped[str] = mapped_column(String(200), default="")
+    checked_at: Mapped[datetime | None] = mapped_column(Time)
+    failures: Mapped[int] = mapped_column(default=0)
 
 
 class Operation(Base):

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased: 0.5.0
+
+### Added
+- **Windows servers** in "Add server": Windows Server 2019 or later, Windows 10 and 11. One PowerShell command, with Windows' own SSH server. CPU, memory, disks, services, containers and apps, plus a fixed list of actions: services, containers, restart, switch off. The command line knows `Get-Service`, `Restart-Service` and others.
+- **Infrastructure discovery** for Linux and Windows. It compares what the servers send with what was there before, and lists what is new, changed, gone or back: containers, images, ports, Compose projects, apps, services, network cards, virtual machines of Proxmox and Hyper-V, and other devices in the network.
+- **Integrations Center:** recognizes about 60 products, sorts them into nine modules, says what access a check needs, and what is recommended. An admin approves each health check.
+- **Any other system,** such as storage, printers or switches: approve a check of one port, with nothing installed there.
+- A server that moved to another address is noticed, when another server sees it there.
+- `GET /inventory`, `/integrations` and `/discovery` for other programs.
+
+### Upgrade
+- The database gets three new tables. Going back to 0.4 needs the backup that the update makes.
+- Connect each server again to find everything. Until then discovery sees containers and apps, but no services, network cards, devices or virtual machines.
+
+### Not tested
+- Windows Server 2019, Windows 10 and 11, Hyper-V, and a server in a domain.
+- Restarting and switching off a real Windows server.
+- A real Proxmox host.
+
 ## Unreleased: 0.4.0
 
 ### Added

@@ -24,7 +24,7 @@ from .auth import ROLES, Caller, Db, Reader, client_ip, now, problem
 from .db import get_engine
 from .models import Host, Operation
 from .poller import KeyChanged, Target, Trouble
-from .reports import AGENT_VERSION, clean
+from .reports import clean
 from .servers import agent_of, platform_of
 
 log = logging.getLogger("fleet.operations")
@@ -356,7 +356,7 @@ def suits(h: Host, action: str) -> None:
 
 
 def newest(h: Host) -> None:
-    if agent_of(h) < AGENT_VERSION:
+    if agent_of(h) < 2:  # the version that brought services and the command line
         raise problem(409, "old_program", f"Fleet's program on {h.name} is older and doesn't know this. Connect the "
                       "server again with \"Add server\".")
 

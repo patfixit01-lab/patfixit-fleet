@@ -5,7 +5,7 @@
 param([switch]$Work)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$ReportVersion = 2
+$ReportVersion = 3
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 function Send($data) {
@@ -110,7 +110,7 @@ function Get-Containers {
         if ($c.State.PSObject.Properties['Health'] -and $c.State.Health) { $health = [string]$c.State.Health.Status }
         @{ name = $name; image = [string]$c.Config.Image; state = [string]$c.State.Status; health = $health
            restarts = [int]$c.RestartCount; started_at = [string]$c.State.StartedAt; exit_code = [int]([math]::Min([long]$c.State.ExitCode, 2147483647))
-           project = $project; ports = [string]$ports[$name]; cpu = $cpu; memory = $memory }
+           project = $project; source = $(if ($c.Config.Labels) { [string]$c.Config.Labels.'org.opencontainers.image.source' } else { '' }); ports = [string]$ports[$name]; cpu = $cpu; memory = $memory }
     }
     return @{ docker = 'ok'; containers = @($found) }
 }
@@ -147,13 +147,39 @@ function Get-ListeningApps {
     return @($apps)
 }
 
+# This server's own network cards, and the devices it has talked to lately. Sends nothing into the network.
+function Get-Network {
+    $own = @(); $cards = @()
+    foreach ($c in @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True')) {
+        if ($c.Description -match 'Hyper-V Virtual Ethernet|Loopback' -and -not $c.DefaultIPGateway) { continue }
+        $cards += [int]$c.InterfaceIndex
+        $own += @{ name = [string]$c.Description; mac = ([string]$c.MACAddress).ToLower(); addresses = @($c.IPAddress | Where-Object { $_ -and $_ -notlike 'fe80*' } | ForEach-Object { [string]$_ }) }
+    }
+    $seen = @(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetNeighbor -Filter 'AddressFamily=2' |
+        Where-Object { $cards -contains [int]$_.InterfaceIndex -and @(2, 3, 4, 5) -contains [int]$_.State -and $_.LinkLayerAddress -match '^([0-9A-F]{2}-){5}[0-9A-F]{2}$' } |
+        Select-Object -First 500 | ForEach-Object { @{ ip = [string]$_.IPAddress; mac = $_.LinkLayerAddress.ToLower().Replace('-', ':') } })
+    return @{ interfaces = $own; neighbors = $seen }
+}
+
+# Services that start with Windows. Those that come and go on demand would only be noise.
+function Get-Units {
+    @(Get-CimInstance Win32_Service -Filter "State='Running' AND StartMode='Auto'" -Property Name | ForEach-Object { [string]$_.Name } |
+        Where-Object { $_ -notmatch '_[0-9a-f]{4,}$' } | Sort-Object | Select-Object -First 500)
+}
+
+function Get-Guests {  # Hyper-V. Nothing when it is not installed
+    try { @(Get-CimInstance -Namespace root/virtualization/v2 -ClassName Msvm_ComputerSystem -ErrorAction Stop | Where-Object { $_.Name -match '^[0-9A-F-]{36}$' } |
+        Select-Object -First 500 | ForEach-Object { @{ id = [string]$_.Name; name = [string]$_.ElementName; type = 'vm' } }) } catch { }
+}
+
 if ($Work) { . (Join-Path $Here 'act.ps1'); Invoke-Work; exit 0 }  # started by the scheduled task, never by Fleet's key
 switch -CaseSensitive ([string]$env:SSH_ORIGINAL_COMMAND) {
     'act' {
         if (Test-Path (Join-Path $Here 'act.ps1')) { . (Join-Path $Here 'act.ps1'); Send (Get-Answer) }
         else { Send @{ v = 1; error = 'Control is switched off on this server.' } }
     }
-    'containers' { $r = Get-Containers; $r.v = $ReportVersion; $r.services = @(Get-ListeningApps); Send $r }
+    'containers' { $r = Get-Containers; $r.v = $ReportVersion; $r.services = @(Get-ListeningApps); $r.units = @(Get-Units)
+        $n = Get-Network; $r.interfaces = @($n.interfaces); $r.neighbors = @($n.neighbors); $r.guests = @(Get-Guests); Send $r }
     default { Send (Get-HostReport) }
 }
 exit 0

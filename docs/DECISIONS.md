@@ -29,6 +29,9 @@ Decided on 25 December 2026. They answer the open questions in [IMPLEMENTATION_R
 | 23 | **Adds to 17.** Ubuntu 22.04 is supported as well, as long as it gets security updates. An update is never refused because of the system |
 | 24 | **Keeps 2 and 14.** The dashboard has a command line with a fixed list of commands, not a terminal. A full shell stays in Termix until the terminal is decided |
 | 25 | Servers are read and controlled over SSH from Fleet, not by an agent that connects to Fleet. The specification for remote servers preferred outbound connections, so that a server needs no public port. It needs none here either: only SSH, from Fleet's address, on the LAN or VPN. One key for each server, a checked host key and the join code give both sides their identity |
+| 26 | Windows uses the same SSH connection, with Windows' own SSH server. No agent service of its own. Domain controllers are refused, because Fleet would need an account for the whole domain |
+| 27 | **Keeps 14.** Discovery compares what connected servers send. It never scans the network and never logs in to something it found. Other devices come from the address tables that servers have anyway |
+| 28 | An integration is a health check without a password for now. Each connection to an API of another product comes on its own, with its own approval and the smallest right that product has |
 
 ## Open
 

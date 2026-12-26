@@ -28,7 +28,7 @@ def public(key):
 def report(**change):
     return {"hostname": "pi", "os": "Debian", "kernel": "6.1", "arch": "aarch64", "uptime": 100, "cores": 4,
             "cpu_total": 1000, "cpu_idle": 900, "load": 0.5, "memory_total": 1000, "memory_used": 250,
-            "v": 2, "disks": [{"mount": "/", "total": 1000, "used": 400, "free": 400}], "net_rx": 0, "net_tx": 0
+            "v": 3, "disks": [{"mount": "/", "total": 1000, "used": 400, "free": 400}], "net_rx": 0, "net_tx": 0
             } | change
 
 

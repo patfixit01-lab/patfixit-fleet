@@ -116,6 +116,35 @@ def command_center(page):
     act(page, "Start service fleet-test-app.service", "Start service")
 
 
+def discovery(page):
+    """The app from before is known, stopped and started again: a change, a check that an admin approves, and the review."""
+    page.get_by_role("link", name="Command center").click()
+    panel = page.get_by_label("Infrastructure discovery")
+    panel.get_by_role("button", name="Scan now").click()
+    expect(panel.get_by_role("button", name="Scan now")).to_be_enabled(timeout=60000)
+    subprocess.run(["sudo", "docker", "run", "-d", "--name", "fleet-found", "-p", "8098:80", "nginx:alpine"], check=True)
+    panel.get_by_role("button", name="Scan now").click()
+    expect(panel.get_by_role("button", name="Scan now")).to_be_enabled(timeout=60000)
+    panel.get_by_role("link", name="to review").click()
+    expect(page.locator(".list li", has_text="fleet-found")).to_contain_text("New", timeout=30000)
+    no_sideways_scroll(page, "18-changes")
+    page.get_by_role("link", name="Integrations").click()
+    app = page.locator(".containers > li", has_text="fleet-found")
+    app.get_by_role("button", name="Add integration").click()
+    expect(app).to_contain_text(":8098/ once a minute")
+    app.get_by_role("button", name="Approve").click()
+    expect(app.locator(".state")).to_have_text("Answers", timeout=30000)
+    no_sideways_scroll(page, "19-integrations")
+    page.get_by_role("link", name="Inventory").click()
+    expect(page.locator(".list li", has_text="fleet-test-app").first).to_be_visible(timeout=30000)
+    page.get_by_role("link", name="Changes").click()
+    page.get_by_role("button", name="Mark all as reviewed").click()
+    expect(page.get_by_text("Nothing to review.")).to_be_visible(timeout=30000)
+    subprocess.run(["sudo", "docker", "rm", "-f", "fleet-found"], check=True)
+    page.get_by_role("link", name="Servers", exact=True).click()
+    page.locator(".host").click()
+
+
 def lose_and_find_again(page):
     """The SSH server is gone for a while. Fleet notices, and comes back alone."""
     def sudo(*command):
@@ -200,6 +229,8 @@ def connect_this_machine(desk, phone):
     no_sideways_scroll(desk, "11-server")
     if "--docker" in sys.argv:
         control_this_machine(desk)
+    if "--docker" in sys.argv:
+        discovery(desk)
     lose_and_find_again(desk)
     desk.get_by_role("link", name="Overview").click()
     expect(desk.get_by_text("1 of 1")).to_be_visible(timeout=15000)
