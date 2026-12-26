@@ -6,10 +6,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import asyncssh
+from cryptography.exceptions import InvalidTag
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload, load_only
 
 from . import audit
 from .db import get_engine
@@ -55,13 +56,27 @@ def key_context(host_id: int) -> str:
 
 
 def target_of(h: Host) -> Target:
-    return Target(id=h.id, name=h.name, address=h.address, port=h.port, host_key=h.host_key,
-                  private_key=decrypt(h.private_key, key_context(h.id)))
+    try:
+        key = decrypt(h.private_key, key_context(h.id))
+    except (InvalidTag, ValueError) as e:
+        raise Trouble("Fleet can't read its key for this server. Was the master key replaced? Connect it again.") from e
+    return Target(id=h.id, name=h.name, address=h.address, port=h.port, host_key=h.host_key, private_key=key)
 
 
 def load_targets() -> dict[int, Target]:
+    """A key that can't be read stops this one server only."""
+    found = {}
     with Session(get_engine()) as db:
-        return {h.id: target_of(h) for h in db.scalars(select(Host).where(Host.status == "active"))}
+        for h in db.scalars(select(Host).where(Host.status == "active").options(
+                load_only(Host.name, Host.address, Host.port, Host.host_key, Host.private_key, Host.error),
+                lazyload(Host.integrations))):
+            try:
+                found[h.id] = target_of(h)
+            except Trouble as e:
+                if h.error != str(e):
+                    h.error = str(e)
+        db.commit()
+    return found
 
 
 async def connect(t: Target) -> asyncssh.SSHClientConnection:

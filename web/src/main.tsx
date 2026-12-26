@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { api, ApiError, type Me, whenLoggedOut } from "./api";
 import { ActivityPage } from "./control";
 import { DiscoveryPage } from "./discovery";
+import { CodeQuestion } from "./fresh";
 import { Login, OneTimeCode, Register, Setup } from "./login";
 import { AccountPage, AuditPage, OverviewPage, UsersPage } from "./pages";
 import { ServersPage } from "./servers";
@@ -83,6 +84,7 @@ function App() {
           <label className="check"><input type="checkbox" checked={theme === "light"}
             onChange={(e) => setTheme(e.target.checked ? "light" : "dark")} />Light colors</label>} />}
       </main>
+      <CodeQuestion />
     </div>
   );
 }

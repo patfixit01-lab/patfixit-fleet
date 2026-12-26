@@ -1,6 +1,7 @@
 /** Discovery: what was found, what changed, and what an admin lets Fleet check. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Change, type Discovery, type Health, type Integration, type InventoryItem, type Me } from "./api";
+import { adminApi } from "./fresh";
 import { ago, Field, Form, message, Notice, useLoad, when } from "./ui";
 
 const TABS = { changes: "Changes", integrations: "Integrations", devices: "Devices", inventory: "Inventory", settings: "Settings" };
@@ -309,7 +310,7 @@ function Settings({ data, reload }: { data: Discovery; reload: () => Promise<voi
   return (
     <Form submit="Save" action={async () => {
       setDone("");
-      await api("PATCH", "/discovery", { ...p, minutes: Number(minutes), exclude: exclude.split("\n").map((x) => x.trim()).filter(Boolean) });
+      await adminApi("PATCH", "/discovery", { ...p, minutes: Number(minutes), exclude: exclude.split("\n").map((x) => x.trim()).filter(Boolean) });
       setDone("Saved."); await reload();
     }}>
       <label className="check"><input type="checkbox" checked={p.enabled} onChange={(e) => setP({ ...p, enabled: e.target.checked })} />Look for changes by itself</label>

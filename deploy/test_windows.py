@@ -187,7 +187,8 @@ try:
     powershell("Start-Service sshd")
     wait("back alone", 150, lambda: call("GET", "/hosts/1")["online"])
 
-    # Joining again as look only takes control away
+    # Joining again as look only takes control away. The last one-time code is too old by now
+    call("POST", "/auth/fresh-code", {"code": pyotp.TOTP(secret).now()})
     join = call("POST", "/hosts/join-code", {"platform": "windows"})
     assert "Done. Now approve" in powershell(join["command"], input=join["code"] + "\n").stdout
     assert '"error"' in ssh_gate('{"do":"services"}')

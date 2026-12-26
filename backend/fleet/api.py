@@ -15,6 +15,7 @@ from .auth import (
     Admin,
     CurrentSession,
     Db,
+    FreshAdmin,
     Reader,
     check_limit,
     clear_attempts,
@@ -348,7 +349,7 @@ def users(s: Admin, db: Db) -> list[dict[str, Any]]:
 
 
 @router.patch("/users/{user_id}")
-def change_user(user_id: int, body: UserChange, s: Admin, request: Request, db: Db) -> dict[str, str]:
+def change_user(user_id: int, body: UserChange, s: FreshAdmin, request: Request, db: Db) -> dict[str, str]:
     if user_id == s.user_id:
         raise problem(409, "own_account", "You can't change your own role or status.")
     db.execute(text("SELECT pg_advisory_xact_lock(7777003)"))
@@ -381,7 +382,7 @@ def read_settings(s: Admin, db: Db) -> dict[str, Any]:
 
 
 @router.patch("/settings")
-def change_settings(body: SettingsChange, s: Admin, request: Request, db: Db) -> dict[str, Any]:
+def change_settings(body: SettingsChange, s: FreshAdmin, request: Request, db: Db) -> dict[str, Any]:
     put_setting(db, "signup", body.signup)
     audit.write(db, s.user.username, client_ip(request), "settings.change", f"signup={body.signup}")
     db.commit()

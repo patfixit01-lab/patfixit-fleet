@@ -74,6 +74,12 @@ def confirm_it(page, button):
     expect(dialog).to_have_count(0)
 
 
+def code_is_old():
+    """As if the last one-time code of everyone was typed a while ago."""
+    subprocess.run(["sudo", "docker", "exec", "patfixit-fleet-db-1", "psql", "-U", "fleet", "-d", "fleet", "-qc",
+                    "UPDATE sessions SET code_at = now() - interval '6 minutes'"], check=True)
+
+
 def type_command(page, line):
     page.get_by_label("Command", exact=True).fill(line)
     page.get_by_role("button", name="Run", exact=True).click()
@@ -316,7 +322,21 @@ with sync_playwright() as p:
     no_sideways_scroll(desk, "9-audit")
     desk.get_by_role("link", name="Users").click()
     desk.get_by_role("button", name="Switch off").click()
+    if "--docker" in sys.argv:
+        code_is_old()
+        desk.get_by_role("button", name="Really switch off").click()
+        question = desk.get_by_role("dialog")
+        expect(question.get_by_role("heading", name="Is it you?")).to_be_visible()
+        no_sideways_scroll(desk, "20-new-code")
+        question.get_by_role("button", name="Cancel").click()
+        expect(desk.get_by_role("alert")).to_contain_text("Nothing was changed")
+        expect(desk.get_by_text("Switched off", exact=True)).to_have_count(0)
+        desk.get_by_role("button", name="Switch off").click()
     desk.get_by_role("button", name="Really switch off").click()
+    if "--docker" in sys.argv:
+        time.sleep(31 - time.time() % 30)  # a code works only once, and the one of now may be used already
+        question.get_by_label("New code from your authenticator app").fill(pyotp.TOTP(secrets["boss"]).now())
+        question.get_by_role("button", name="Confirm").click()
     expect(desk.get_by_text("Switched off", exact=True)).to_be_visible()
     phone.reload()
     expect(phone.get_by_role("heading", name="Log in")).to_be_visible()

@@ -183,9 +183,11 @@ def load(op_id: str) -> tuple[Operation, Target] | None:
         host = db.get(Host, op.host_id) if op else None
         if op is None or host is None or op.status in ENDED:
             return None
-        if host.status != "active":
-            return op, Target(id=host.id, name=host.name, address="", port=0, host_key="", private_key="")
-        return op, poller.target_of(host)
+        nobody = Target(id=host.id, name=host.name, address="", port=0, host_key="", private_key="")
+        try:
+            return op, poller.target_of(host) if host.status == "active" else nobody
+        except Trouble:  # its key can't be read
+            return op, nobody
 
 
 def verdict(action: str, code: int) -> dict[str, Any]:

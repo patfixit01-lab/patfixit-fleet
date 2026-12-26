@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Container, type Host, type HostDetails, type Me } from "./api";
+import { adminApi } from "./fresh";
 import { Apps, ContainerButtons, ControlArea, FailedServices, Services } from "./control";
 import { byCustomer } from "./several";
 import { ago, duration, Field, Form, message, Notice, size, useLoad, when } from "./ui";
@@ -84,7 +85,7 @@ function List({ admin }: { admin: boolean }) {
 function WaitingHosts({ hosts, reload }: { hosts: Host[]; reload: () => Promise<void> }) {
   const [bad, setBad] = useState("");
   const act = async (method: string, path: string) => {
-    try { await api(method, path); setBad(""); } catch (e) { setBad(message(e)); }
+    try { await adminApi(method, path); setBad(""); } catch (e) { setBad(message(e)); }
     await reload();
   };
   if (!hosts.length) return <Notice>{bad}</Notice>;
@@ -120,7 +121,7 @@ function AddServer() {
   const [windows, setWindows] = useState(false);
   const { data, reload } = useLoad<Host[]>("/hosts", 3);
   const [known, setKnown] = useState<number[]>();
-  const make = async () => { try { setJoin(await api("POST", "/hosts/join-code", { control, platform: windows ? "windows" : "linux" })); setBad(""); } catch (e) { setBad(message(e)); } };
+  const make = async () => { try { setJoin(await adminApi("POST", "/hosts/join-code", { control, platform: windows ? "windows" : "linux" })); setBad(""); } catch (e) { setBad(message(e)); } };
   const cancel = async () => { try { await api("DELETE", "/hosts/join-code"); setJoin(undefined); setBad(""); } catch (e) { setBad(message(e)); } };
   useEffect(() => { if (data && !known) setKnown(data.filter((h) => h.status !== "waiting").map((h) => h.id)); }, [data, known]);
   const waiting = data?.filter((h) => h.status === "waiting") ?? [];
@@ -176,7 +177,7 @@ function Details({ id, admin, operator }: { id: number; admin: boolean; operator
   if (!h) return <><a href="#servers">All servers</a><Notice>{error}</Notice></>;
   const s = h.system;
   const remove = async () => {
-    try { await api("DELETE", `/hosts/${id}`); location.hash = "servers"; } catch (e) { setBad(message(e)); }
+    try { await adminApi("DELETE", `/hosts/${id}`); location.hash = "servers"; } catch (e) { setBad(message(e)); }
   };
   const look = async () => {
     setLooking(true);

@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { api, type Device, type Entry, type Host, type Me, type Overview, type Role, type User } from "./api";
+import { adminApi } from "./fresh";
 import { Alerts } from "./alerts";
 import { HostGrid } from "./servers";
 import { QuickActions } from "./several";
@@ -88,7 +89,7 @@ export function UsersPage() {
     try { await f(); } catch (e) { setBad(message(e)); }
     await Promise.all([reload(), settings.reload()]);
   };
-  const change = (u: User, body: object) => run(() => api("PATCH", `/users/${u.id}`, body));
+  const change = (u: User, body: object) => run(() => adminApi("PATCH", `/users/${u.id}`, body));
   const waiting = data?.filter((u) => u.status === "pending") ?? [];
   const others = data?.filter((u) => u.status !== "pending") ?? [];
   return (
@@ -119,7 +120,7 @@ export function UsersPage() {
       </ul>
       {settings.data && (
         <label className="check"><input type="checkbox" checked={settings.data.signup}
-          onChange={(e) => run(() => api("PATCH", "/settings", { signup: e.target.checked }))} />
+          onChange={(e) => run(() => adminApi("PATCH", "/settings", { signup: e.target.checked }))} />
           People on this network can request an account</label>
       )}
     </>

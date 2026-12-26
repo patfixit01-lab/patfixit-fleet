@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import audit
-from .auth import Admin, Db, client_ip, now, problem
+from .auth import Admin, Db, FreshAdmin, client_ip, now, problem
 from .db import get_engine
 from .models import Alert, Host, Setting
 from .security import decrypt, encrypt
@@ -162,7 +162,7 @@ def channels(s: Admin, db: Db) -> dict[str, Any]:
 
 
 @router.patch("/alert-channels")
-def change(body: ChannelsChange, s: Admin, request: Request, db: Db) -> dict[str, Any]:
+def change(body: ChannelsChange, s: FreshAdmin, request: Request, db: Db) -> dict[str, Any]:
     c = load(db).model_copy(update={k: v.strip() for k, v in body.model_dump(exclude_none=True).items()})
     if c.telegram_token and not re.fullmatch(r"\d{5,20}:[A-Za-z0-9_-]{30,60}", c.telegram_token):
         raise problem(422, "bad_token", "This is not a Telegram bot token. It looks like 123456:ABC...")
