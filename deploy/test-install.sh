@@ -40,6 +40,10 @@ python3 -m venv /tmp/e2e && /tmp/e2e/bin/pip install -q playwright pyotp
 mkdir -p /tmp/shots; /tmp/e2e/bin/python web/e2e.py "$url" "$setup" /tmp/shots
 
 step "Back up, change, restore"
+# A backup must also work when one from the same second exists already.
+key=$(sudo sha256sum $DIR/secrets/master_key | cut -c1-16)
+taken=(); for s in 0 1 2 3 4; do taken+=("$DIR/backups/fleet-$(date -d "+$s sec" +%Y%m%d-%H%M%S)-$key.dump"); done
+sudo touch "${taken[@]}"; sudo ./install.sh backup; sudo rm -f "${taken[@]}"
 sudo ./install.sh backup
 dump=$(sudo find $DIR/backups -name '*.dump' | sort | tail -1)
 sql() { sudo docker exec patfixit-fleet-db-1 psql -U fleet -d fleet -Atc "$1"; }
