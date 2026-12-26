@@ -15,7 +15,8 @@ REST with JSON under `/api/v1`, described by OpenAPI. Client code for the web an
 
 | Method and path | Does | Role |
 |---|---|---|
-| `POST /auth/passkey/options`, `POST /auth/passkey/verify` | Log in | - |
+| `POST /auth/login`, `POST /auth/totp` | Log in with password and one-time code | - |
+| `POST /auth/passkey/options`, `POST /auth/passkey/verify` | Log in with a passkey, only with a hostname | - |
 | `POST /auth/step-up` | Fresh check for risky actions | Any |
 | `GET /auth/sessions`, `DELETE /auth/sessions/{id}` | See and end sessions | Any |
 | `GET /hosts`, `GET /hosts/{id}` | Hosts with state and time of the last check | Viewer |
@@ -88,7 +89,7 @@ One JSON request on standard input, JSON lines on standard output.
 
 The gate refuses unknown actions, unknown fields, app names outside the catalog, requests over 8 KB, and an operation number it has seen before.
 
-**Needed from `patfixit.sh` first:** `--json` for `status`, `health`, `inventory`, `update --check`, `verify-backup` and `diagnose`, with a version number in the format.
+**Needed from `patfixit.sh` before F3:** `--json` for `status`, `health`, `inventory`, `update --check`, `verify-backup` and `diagnose`, with a version number in the format.
 
 ## Database
 
@@ -110,4 +111,4 @@ The gate refuses unknown actions, unknown fields, app names outside the catalog,
 
 - Three database roles: one owns the tables and upgrades them, one is used by the core, one only reads the audit log for export.
 - Hosts are the source of truth. If the cache is lost, the next check fills it again.
-- Metrics history stays in Beszel.
+- Fleet keeps 24 hours of metrics. Longer history stays in Beszel.

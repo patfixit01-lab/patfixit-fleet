@@ -1,6 +1,6 @@
 # PatFixIt Fleet: architecture
 
-Status: **proposal, 25 December 2026. Nothing here is built or approved.**
+Status: **planned, 25 December 2026. Nothing here is built.** [DECISIONS.md](DECISIONS.md) wins where this document differs: the standard address is port 7777 without a proxy (7), and Fleet collects live metrics itself (10).
 
 | Document | Content |
 |---|---|
@@ -71,7 +71,7 @@ flowchart TB
 |---|---|---|
 | **fleet-core** (FastAPI) | API, login, roles, approvals, audit, scheduler, adapters, SAFE logic. Serves the web app | Hold a Docker socket, or accept free-form commands |
 | **Web app** (React, Vite) | Dashboard, apps, backups, power, approvals. Phone layout first | Hold secrets, or decide what is allowed |
-| **PostgreSQL** | State, job queue, audit | Keep long metrics history. Beszel does that |
+| **PostgreSQL** | State, job queue, audit | Keep more than 24 hours of metrics. Beszel does that |
 | **Host gate** | A small root-owned program on each host. Runs only actions on its own list | Give a shell |
 | **patfixit.sh** | Does the actual work, as today | Know about Fleet |
 | **Termix** | Terminal, files, remote desktop | Share credentials with Fleet |

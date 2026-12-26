@@ -6,7 +6,10 @@ One place to see and manage your machines and self-hosted apps, from a computer 
 
 ## What it will do
 
-- **Overview:** hosts, apps, health and the age of each backup on one page.
+- **Overview:** hosts, containers, apps, live load and the age of each backup on one page.
+- **Joining:** one command on a server and one approval. Its dashboard card and alerts follow by themselves.
+- **Alerts** by Telegram and ntfy.
+- **API and MCP:** programs and AI assistants can read and propose, never act.
 - **Safe changes:** deploy and update apps with a verified backup first and a rollback if it fails.
 - **Approvals:** risky actions show a plan and need a fresh login check. Everything goes in an audit log.
 - **SAFE TO UNPLUG:** says when a device has really shut down, or says that it can't tell.
@@ -19,7 +22,7 @@ Fleet is a thin control plane. It doesn't replace Portainer, Termix or Beszel; i
 ## How it will work
 
 ```text
-Browser or phone -> Nginx Proxy Manager (HTTPS) -> Fleet -> SSH -> host gate -> patfixit.sh
+Browser or phone -> HTTPS, port 7777 -> Fleet -> SSH -> host gate -> system, Docker, patfixit.sh
 ```
 
 Fleet reaches each host over SSH with a pinned host key. A small program there, the host gate, runs only a fixed list of actions and never gives a shell. If Fleet is down, `patfixit.sh` and its nightly backups keep working.
@@ -30,12 +33,12 @@ Planned stack: FastAPI, PostgreSQL, React with Vite, Docker Compose.
 
 | Phase | Result |
 |---|---|
-| F1 | Base: login, audit log, empty dashboard |
-| F2 | Read-only view of hosts, apps and backups |
+| F1 | Base: installer, login with a one-time code, audit log, empty dashboard |
+| F2 | Live read-only view of hosts, containers and apps, alerts, API and MCP |
 | F3 | Actions with approval |
 | F4 | Power and SAFE TO UNPLUG |
 
-F1 to F4 make a complete product. Fleet can't start until PatFixIt has a tagged release and `--json` output. Later phases are in the [roadmap](docs/ROADMAP.md).
+F1 to F4 make a complete product. F3 needs a PatFixIt release with `--json` output first; F1 and F2 don't. Later phases are in the [roadmap](docs/ROADMAP.md).
 
 ## Documents
 
