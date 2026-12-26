@@ -169,10 +169,14 @@ $others = @(if (Test-Path $Keys) { [IO.File]::ReadAllLines($Keys) | Where-Object
 if ($others.Count) {
     # Other people's keys are in this file. With wrong rights sshd ignores all of them, and that is not Fleet's to change.
     $strangers = @((Get-Acl $Keys).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { @($AdminsSid, $SystemSid) -notcontains $_.IdentityReference.Value })
-    if ($strangers.Count) { Stop-Here "$Keys has rights for others than Administrators and SYSTEM, so SSH ignores it. Correct that and run this again." }
+    $owner = (Get-Acl $Keys).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($strangers.Count -or @($AdminsSid, $SystemSid) -notcontains $owner) { Stop-Here "$Keys belongs to, or has rights for, others than Administrators and SYSTEM, so SSH ignores it. Correct that and run this again." }
 }
 [IO.File]::WriteAllLines($Keys, [string[]]($others + $line))
-if (-not $others.Count) { [void](& icacls.exe $Keys /inheritance:r /grant "*${AdminsSid}:F" /grant "*${SystemSid}:F") }
+if (-not $others.Count) {
+    # sshd refuses this file when it belongs to a person instead of the group
+    [void](& icacls.exe $Keys /setowner "*$AdminsSid"); [void](& icacls.exe $Keys /inheritance:r /grant "*${AdminsSid}:F" /grant "*${SystemSid}:F")
+}
 
 $test = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$Dir\gate.ps1"
 if (-not ([string]$test).StartsWith('{')) { Stop-Here "The program for reading the state doesn't work here" }
