@@ -1,6 +1,6 @@
 # PatFixIt Fleet, on a managed Windows server. This is the only thing that Fleet's SSH key can start.
-# It knows three fixed words: host, containers and act. Anything else gives the same as "host".
-# "host" and "containers" only read. "act" exists only when control was switched on (act.ps1).
+# Fleet sends one of these on standard input: the word "host", the word "containers", or a request that starts with "{".
+# Anything else gives the same as "host". Both words only read. Requests work only when control was switched on (act.ps1).
 # Works with Windows PowerShell 5.1, which is part of Windows. ASCII only.
 param([switch]$Work)
 $ErrorActionPreference = 'Stop'
@@ -148,8 +148,11 @@ function Get-ListeningApps {
 }
 
 if ($Work) { . (Join-Path $Here 'act.ps1'); Invoke-Work; exit 0 }  # started by the scheduled task, never by Fleet's key
-switch -CaseSensitive ([string]$env:SSH_ORIGINAL_COMMAND) {
-    'act' {
+$in = [Console]::OpenStandardInput(); $buffer = New-Object byte[] 8193; $n = 0
+while ($n -lt $buffer.Length -and ($got = $in.Read($buffer, $n, $buffer.Length - $n)) -gt 0) { $n += $got }
+$Request = [Text.Encoding]::UTF8.GetString($buffer, 0, $n)
+switch -CaseSensitive ($(if ($Request.StartsWith('{')) { 'request' } else { $Request.Trim() })) {
+    'request' {
         if (Test-Path (Join-Path $Here 'act.ps1')) { . (Join-Path $Here 'act.ps1'); Send (Get-Answer) }
         else { Send @{ v = 1; error = 'Control is switched off on this server.' } }
     }

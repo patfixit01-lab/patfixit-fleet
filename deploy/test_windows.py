@@ -92,10 +92,9 @@ def powershell(command, **kw):
     return r
 
 
-def ssh_gate(word, say="", errors=False):
-    env = dict(os.environ, SSH_ORIGINAL_COMMAND=word)
+def ssh_gate(say, errors=False):
     r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                        r"C:\ProgramData\patfixit-fleet\gate.ps1"], input=say, env=env, capture_output=True, text=True)
+                        r"C:\ProgramData\patfixit-fleet\gate.ps1"], input=say, capture_output=True, text=True)
     return r.stdout + r.stderr if errors else r.stdout
 
 
@@ -156,12 +155,14 @@ try:
 
     # What Fleet's key can start, tried past Fleet
     assert ssh_gate("whoami; dir").startswith("{") and "platform" in ssh_gate("powershell")
-    for say in ("", "[]", "{}", "nonsense", '{"do":"shell"}', '{"do":"view","name":"shell","target":"","lines":1}',
+    for say in ("{}", "{ nonsense", '{"do":"shell"}', '{"do":"view","name":"shell","target":"","lines":1}',
                 '{"do":"start","op":"../x","action":"service.stop","target":"Spooler"}',
                 '{"do":"start","op":"' + "a" * 32 + '","action":"service.stop","target":"Spooler; whoami"}',
                 '{"do":"start","op":"' + "a" * 32 + '","action":"service.stop","target":"*"}',
-                '{"do":"services","extra":1}', "x" * 9000):
-        assert '"error"' in ssh_gate("act", say), say[:60]
+                '{"do":"services","extra":1}', "{" + "x" * 9000):
+        assert '"error"' in ssh_gate(say), say[:60]
+    for say in ("", "[]", "act", "x" * 9000):
+        assert '"hostname"' in ssh_gate(say), say[:60]
     rights = powershell(r"(Get-Acl C:\ProgramData\patfixit-fleet).Access.IdentityReference.Value -join ','").stdout.strip()
     assert sorted(rights.split(",")) == ["BUILTIN\\Administrators", "NT AUTHORITY\\SYSTEM"], rights
 
@@ -174,7 +175,7 @@ try:
     # Joining again as look only takes control away
     join = call("POST", "/hosts/join-code", {"platform": "windows"})
     assert "Done. Now approve" in powershell(join["command"], input=join["code"] + "\n").stdout
-    assert '"error"' in ssh_gate("act", '{"do":"services"}')
+    assert '"error"' in ssh_gate('{"do":"services"}')
     call("POST", "/hosts/1/approve")
     wait("online again, look only", 90, lambda: (x := call("GET", "/hosts/1"))["online"] and not x["control"])
 
