@@ -1,4 +1,32 @@
-# Repositories: audit and integration
+# Repository audit
+
+## State on 26 December 2026
+
+Checked from fresh clones. The first audit, from the day before, follows below and is still right where this section says nothing else.
+
+| | patfixit-fleet | patfixit-homelab | patfixit-public |
+|---|---|---|---|
+| `main` | `632e1d3`, version 0.2 | `803da3f`, PatFixIt 20.0.0 | `a786933`, PatFixIt 20.0.0 |
+| Holds | FastAPI, PostgreSQL, React, installer | `patfixit.sh` with 36 apps, tests, docs | The same, plus the Windows Console (PowerShell, WPF) |
+| Works | Tested by installing it on Ubuntu 24.04 and 26.04 in CI | 17 CI jobs, with real deployments, backup and restore | 13 script jobs and one for the Console |
+
+**What changed since the first audit**
+
+- Fleet is no longer empty. Version 0.3 is in pull request 14.
+- Homelab has a guide for Nginx Proxy Manager.
+- **The two copies of `patfixit.sh` differ in one line:** the address of the Termix image. Public has the new one, homelab still has the old one.
+
+**Still open**
+
+| Finding | Where | What to do |
+|---|---|---|
+| Two copies of `patfixit.sh` drift apart | public, homelab | Decide where it lives. Until then, bring the Termix line over to homelab |
+| Fleet downloads `patfixit.sh` from homelab, although an earlier decision wanted no copy there | fleet, homelab | Follows from the decision above. It is one constant in Fleet |
+| No tagged release anywhere, so Fleet pins a commit | all | Tag the next version |
+| Activepieces gets the server's LAN address, so webhooks from outside can't work | public, homelab | Documented in homelab. A setting would be better |
+| The Console has no interface for other programs | public | Nothing to connect to yet. See the [integration matrix](INTEGRATION_MATRIX.md) |
+
+## First audit
 
 Checked on 25 December 2026 from fresh clones, plus GitHub's API for `patfixit-public`.
 
@@ -32,11 +60,11 @@ Ordered by importance.
 | 2 | **Whoever can push to `main` can reach root on every host that updates from it.** `main` has no protection or rules | public (homelab not checked) | Require a pull request and passing CI |
 | 3 | The Console trusts any SSH host key at first contact, then sends the password | public, #23 and #24 | Planned already: Console phase 2 |
 | 4 | **`purge`, `restore` and `cleanup` don't ask when there is no terminal.** Right for cron, dangerous for a remote caller | `ask_tty` in `patfixit.sh` | Fleet's gate has to enforce approval itself |
-| 5 | `SECURITY.md` points to private vulnerability reports, but that feature is off | public | Turn it on in the settings |
+| 5 | `SECURITY_PLAN.md` points to private vulnerability reports, but that feature is off | public | Turn it on in the settings |
 | 6 | No tags or releases, although the release job exists. Nothing can depend on a version | public | Tag the next version |
 | 7 | Most images use `:latest`, so a deploy can't be repeated exactly | Catalog | Keep the default, record the digest, use the existing `PIN_` settings |
 | 8 | Portainer, Dockhand, Yacht and Watchtower get the full Docker socket, and cAdvisor can reach it | Catalog | Documented already. Fleet must not add another |
-| 9 | `SECURITY.md` says PatFixIt doesn't encrypt backups. Since 20.0.0 the second copy can be encrypted | public, homelab | Correct the sentence |
+| 9 | `SECURITY_PLAN.md` says PatFixIt doesn't encrypt backups. Since 20.0.0 the second copy can be encrypted | public, homelab | Correct the sentence |
 | 10 | **Both repositories claim to be the maintained one.** Homelab's changelog says public moved there; the project now says the opposite | homelab | See "Moving homelab over" |
 
 A secret scan with gitleaks found nothing in the 93 commits of public or the 11 of homelab that it read.

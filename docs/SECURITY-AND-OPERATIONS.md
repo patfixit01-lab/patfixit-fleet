@@ -1,6 +1,6 @@
 # Security and operations
 
-What is built in version 0.3. The design for later phases is in [SECURITY.md](SECURITY.md).
+What is built in version 0.3. The design for later phases is in [SECURITY_PLAN.md](SECURITY_PLAN.md).
 
 ## Boundaries
 

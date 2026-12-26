@@ -1,6 +1,6 @@
 # Decisions
 
-Decided on 25 December 2026. They answer the open questions in [ROADMAP.md](ROADMAP.md#decisions-needed). Change one by adding a line, not by rewriting an old one.
+Decided on 25 December 2026. They answer the open questions in [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md#decisions-needed). Change one by adding a line, not by rewriting an old one.
 
 | # | Decision |
 |---|---|

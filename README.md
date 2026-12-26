@@ -206,7 +206,7 @@ Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 | F4 | SAFE TO UNPLUG and maintenance mode. Needs a test on real hardware | Planned |
 | F5, F6 | Proxmox, and a decision about a terminal | Planned |
 
-The full list is in the [roadmap](docs/ROADMAP.md). Fleet doesn't replace Portainer, Termix, Beszel or Uptime Kuma; it will show their data or link to them.
+The full list is in the [roadmap](docs/IMPLEMENTATION_ROADMAP.md). Fleet doesn't replace Portainer, Termix, Beszel or Uptime Kuma; it will show their data or link to them.
 
 ## For developers
 
@@ -221,7 +221,7 @@ cd ../web && npm ci && npm run build
 
 The tests empty that database. `deploy/test-install.sh` tests the installer on a throwaway machine.
 
-Documents: [architecture](docs/ARCHITECTURE.md), [decisions](docs/DECISIONS.md), [roadmap](docs/ROADMAP.md), [security design](docs/SECURITY.md), [API](docs/API-DESIGN.md), [PAT-OS migration](docs/PAT-OS-MIGRATION.md), [master prompt](docs/BUILD-PROMPT.md).
+Documents: [architecture](docs/SYSTEM_ARCHITECTURE.md), [decisions](docs/DECISIONS.md), [roadmap](docs/IMPLEMENTATION_ROADMAP.md), [security design](docs/SECURITY_PLAN.md), [API](docs/API-DESIGN.md), [PAT-OS migration](docs/PAT-OS-MIGRATION.md), [master prompt](docs/BUILD-PROMPT.md).
 
 | Repository | Role |
 |---|---|
