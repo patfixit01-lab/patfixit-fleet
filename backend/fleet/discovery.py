@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from . import alerts, audit, poller
 from .api import get_setting, put_setting
-from .auth import ROLES, Admin, Caller, Db, Reader, client_ip, now, problem
+from .auth import ROLES, Admin, Caller, Db, FreshAdmin, Reader, client_ip, now, problem
 from .catalog import APPS, MODULES, NETWORK, SERVER, VIRTUAL, Product, product_of, split_image
 from .db import get_engine
 from .models import Change, Host, Integration, Item
@@ -754,7 +754,7 @@ def state(c: Reader, db: Db) -> dict[str, Any]:
 
 
 @router.patch("/discovery")
-def set_policy(body: dict[str, Any], s: Admin, request: Request, db: Db) -> dict[str, Any]:
+def set_policy(body: dict[str, Any], s: FreshAdmin, request: Request, db: Db) -> dict[str, Any]:
     try:
         p = Policy.model_validate(policy(db).model_dump() | {k: v for k, v in body.items() if k in Policy.model_fields})
     except ValueError:

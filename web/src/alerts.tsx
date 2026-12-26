@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import { adminApi } from "./fresh";
 import { Field, Form, message, Notice, useLoad } from "./ui";
 
 interface Channels { telegram: boolean; telegram_chat: string; ntfy_url: string; ntfy_token: boolean }
@@ -14,9 +15,10 @@ export function Alerts() {
   useEffect(() => { if (data) { setChat(data.telegram_chat); setUrl(data.ntfy_url); } }, [data]);
   const save = async (body: object) => {
     setTold(undefined);
-    await api("PATCH", "/alert-channels", body);
+    await adminApi("PATCH", "/alert-channels", body);
     setToken(""); setNtfy(""); setTold({ kind: "good", text: "Saved." }); await reload();
   };
+  const off = async (body: object) => { try { await save(body); } catch (e) { setTold({ kind: "bad", text: message(e) }); } };
   const test = async () => {
     try { await api("POST", "/alert-channels/test"); setTold({ kind: "good", text: "Sent. It should arrive in a few seconds." }); }
     catch (e) { setTold({ kind: "bad", text: message(e) }); }
@@ -38,7 +40,7 @@ export function Alerts() {
               hint={data?.telegram ? "Saved. Type a new one to replace it." : "Make a bot with @BotFather in Telegram."} />
             <Field label="Chat number" value={chat} onChange={(e) => setChat(e.target.value)} hint="Write to your bot first. @userinfobot shows your number." />
           </Form>
-          {data?.telegram && <button className="link" onClick={() => save({ telegram_token: "", telegram_chat: "" })}>Switch Telegram off</button>}
+          {data?.telegram && <button className="link" onClick={() => off({ telegram_token: "", telegram_chat: "" })}>Switch Telegram off</button>}
         </section>
         <section>
           <h3>ntfy</h3>
@@ -48,7 +50,7 @@ export function Alerts() {
             <Field label="Access token" type="password" autoComplete="off" value={ntfy} onChange={(e) => setNtfy(e.target.value)}
               hint={data?.ntfy_token ? "Saved. Type a new one to replace it." : "Only if your ntfy server needs one."} />
           </Form>
-          {data?.ntfy_url && <button className="link" onClick={() => save({ ntfy_url: "", ntfy_token: "" })}>Switch ntfy off</button>}
+          {data?.ntfy_url && <button className="link" onClick={() => off({ ntfy_url: "", ntfy_token: "" })}>Switch ntfy off</button>}
         </section>
       </div>
     </>

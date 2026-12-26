@@ -10,6 +10,17 @@
 - A server that moved to another address is noticed, when another server sees it there.
 - `GET /inventory`, `/integrations` and `/discovery` for other programs.
 
+### Security
+- Changing accounts, alerts, sign-up and discovery, making join codes, and approving or removing servers now need a one-time code from the last 5 minutes. Before, an open admin session was enough to give out admin rights.
+- A server can't take the place of another one that is connected.
+- Services that a server needs can't be stopped by their second name. Wi-Fi, `cloudflared` and NetBird are on that list now.
+
+### Fixed
+- A container that ended while Fleet was looking emptied the whole list. Discovery then reported all containers as gone.
+- ZFS pools count as disks, so a full one gives an alert. Network drives are no longer asked, because a dead one could stop every look.
+- A container that stopped because the memory was full is a problem now.
+- One key that can't be read no longer stops the look at all other servers.
+
 ### Upgrade
 - The database gets three new tables. Going back to 0.4 needs the backup that the update makes.
 - Connect each server again to find everything. Until then discovery sees containers and apps, but no services, network cards, devices or virtual machines.

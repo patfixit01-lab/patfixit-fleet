@@ -179,10 +179,10 @@ def test_a_server_that_moved_to_another_address_is_noticed(admin, one, join, db)
     join("198.51.100.62", "pi-2")
     admin.call("POST", "/hosts/2/approve")
     put(db, age=10)
-    put(db, 2, containers=[], interfaces=[], neighbors=[{"ip": "192.168.1.243", "mac": MAC}])
+    put(db, 2, containers=[], interfaces=[], neighbors=[{"ip": "192.168.1.43", "mac": MAC}])
     discovery.scan()
     discovery.scan()
-    moved = [c for c in admin.call("GET", "/discovery/changes").json() if "192.168.1.243" in c["detail"]]
+    moved = [c for c in admin.call("GET", "/discovery/changes").json() if "192.168.1.43" in c["detail"]]
     assert len(moved) == 1 and moved[0]["name"] == "pi-1"
 
 

@@ -23,10 +23,12 @@ def test_every_admin_change_needs_a_new_code(admin, add_user, join):  # noqa: F8
     anna = add_user("anna")
     join()
     stale("boss")
-    changes = [("PATCH", f"/users/{anna.id}", {"role": "admin"}), ("PATCH", f"/users/{anna.id}", {"status": "disabled"}),
+    changes = [("PATCH", f"/users/{anna.id}", {"role": "admin"}),
+               ("PATCH", f"/users/{anna.id}", {"status": "disabled"}),
                ("PATCH", "/settings", {"signup": True}), ("POST", "/hosts/1/approve", None),
                ("DELETE", "/hosts/1", None), ("POST", "/hosts/join-code", {"control": True}),
-               ("PATCH", "/alert-channels", {"ntfy_url": "https://ntfy.sh/x"}), ("PATCH", "/discovery", {"enabled": False})]
+               ("PATCH", "/alert-channels", {"ntfy_url": "https://ntfy.sh/x"}),
+               ("PATCH", "/discovery", {"enabled": False})]
     for method, path, body in changes:
         r = admin.call(method, path, body)
         assert (r.status_code, r.json()["code"]) == (403, "code_needed"), f"{method} {path}"

@@ -122,6 +122,16 @@ CurrentSession = Annotated[LoginSession, Depends(full_session)]
 Admin = Annotated[LoginSession, Depends(require("admin"))]
 
 
+def fresh_admin(s: Admin) -> LoginSession:
+    """For changes that give out rights, connect servers or make Fleet blind: a stolen session is not enough."""
+    if not s.fresh:
+        raise problem(403, "code_needed", "Type a new code from your authenticator app.")
+    return s
+
+
+FreshAdmin = Annotated[LoginSession, Depends(fresh_admin)]
+
+
 def end_sessions(db: Session, user_id: int, keep: int | None = None) -> None:
     q = delete(LoginSession).where(LoginSession.user_id == user_id)
     db.execute(q if keep is None else q.where(LoginSession.id != keep))

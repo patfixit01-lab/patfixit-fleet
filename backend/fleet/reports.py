@@ -63,6 +63,7 @@ class Container(Strict):
     restarts: Size = 0
     started_at: Text = ""
     exit_code: Annotated[int, Field(ge=-(2**31), le=2**31)] = 0
+    oom: bool = False  # the system ended it, because there was no memory left
     project: Text = ""
     ports: Text = ""
     source: Text = ""  # where its code lives, when the image says so

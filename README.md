@@ -131,7 +131,7 @@ Your phone has to be on the same network or VPN, and trust the certificate.
 | operator | Also use the command line, start, stop and restart containers and services, read logs, back up, check and update apps |
 | admin | Everything: also install and remove apps, clean up, restart or switch off servers, connect servers, accounts, alerts, tokens, audit log |
 
-Stopping, installing, updating, removing, restarting a server and switching it off ask for a **new one-time code** when the last one is older than 5 minutes.
+Stopping, installing, updating, removing, restarting a server and switching it off ask for a **new one-time code** when the last one is older than 5 minutes. So do changes of accounts, servers, alerts, tokens and discovery.
 
 To stop new requests, untick "People on this network can request an account" under **Users**.
 
@@ -176,6 +176,7 @@ Run them in `~/patfixit-fleet`:
 | "Fleet can only look at this server" | [Connect it again](#already-connected-with-an-older-version) with control |
 | "Fleet's program there is older" | [Connect it again](#already-connected-with-an-older-version) |
 | A server is missing in the command center | The box at the top of that page says why |
+| "Belongs to another server that is connected already" | Two servers have used one address. Remove the old one in Fleet, then connect the new one |
 | "Another action is still running" | One at a time for each server. Wait, or look under Activity |
 | The one-time code is always wrong | Check the clock: `timedatectl` on the server must say it is synchronized |
 | Installation failed | The last lines are on the screen, everything is in `/var/log/patfixit-fleet.log` |
