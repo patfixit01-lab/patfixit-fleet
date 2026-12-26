@@ -9,14 +9,11 @@ DIR=/opt/patfixit-fleet
 step() { printf '\n=== %s\n' "$*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
 refuses() { if "$@" > /tmp/out 2>&1; then cat /tmp/out; fail "this should have been refused: $*"; fi; }
-sums() { sudo sha256sum $DIR/ca.crt $DIR/secrets/*; }
+sums() { sudo sh -c "sha256sum $DIR/ca.crt $DIR/secrets/*"; }
 
 step "Refused before anything is changed"
 refuses sudo ./install.sh install --yes --address 8.8.8.8
 refuses sudo ./install.sh install --yes --address 192.168.255.254
-sudo python3 -m http.server 7777 --bind 127.0.0.1 > /dev/null 2>&1 & sleep 2
-if command -v docker; then refuses sudo ./install.sh install --yes; grep -q "in use" /tmp/out || fail "no message about the port"; fi
-sudo pkill -f 'http.server 7777'; wait || true
 
 step "A no stops it"
 code=0; echo n | sudo ./install.sh install || code=$?
@@ -70,6 +67,9 @@ refuses sudo ./install.sh setup-code
 step "Remove, keep data, come back"
 sudo ./install.sh uninstall --yes
 [[ -z $(sudo docker ps -aq --filter name=patfixit-fleet) ]] || fail "containers are still there"
+python3 -m http.server 7777 > /dev/null 2>&1 & other=$!; sleep 2
+refuses sudo ./install.sh install --yes; grep -q "in use already" /tmp/out || fail "no message about the port"
+kill $other; wait $other 2> /dev/null || true
 sudo ./install.sh install --yes > /dev/null
 [[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "accounts are gone after coming back"
 
