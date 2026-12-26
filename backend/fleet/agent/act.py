@@ -116,10 +116,11 @@ def check(action, target):
         if container(target) == "patfixit-fleet":
             raise Refused("This is Fleet itself. Use install.sh on its server.")
     elif kind == "app":
-        if target not in [a["name"] for a in catalog()] and target not in deployed():
-            raise Refused("This app is not in the PatFixIt catalog.")
-        if action != "app.deploy" and target not in deployed():
-            raise Refused("PatFixIt did not deploy this app here.")
+        if target not in deployed():
+            if action != "app.deploy":
+                raise Refused("PatFixIt did not deploy this app here.")
+            if target not in [a["name"] for a in catalog()]:
+                raise Refused("This app is not in the PatFixIt catalog.")
     elif output(["systemctl", "show", "-p", "LoadState", "--value", target], timeout=10) not in ("loaded\n",):
         raise Refused("There is no such service on the server.")
     return [part.replace("{}", target or "") for part in ACTIONS[action][1]]

@@ -1,6 +1,8 @@
 /** Everything that changes a server: buttons, the question before, live output, apps, logs and the activity list. */
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { type Action, api, ApiError, type AppList, type Container, type HostDetails, type Operation } from "./api";
+import { useFreshCode } from "./fresh";
+import { Output } from "./output";
 import { message, Notice, useLoad, when } from "./ui";
 
 interface Control { can: (action: string) => Action | undefined; ask: (action: string, target?: string) => void; busy: boolean }
@@ -12,22 +14,25 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
   const [asked, setAsked] = useState<{ action: Action; target: string }>();
   const [shown, setShown] = useState<string>();
   const [mine, setMine] = useState<string>();  // started here: scroll to its result
+  const [going, setGoing] = useState(false);  // started here and not ended yet. The list below knows that only later
   const usable = host.control && host.status === "active";
   const running = recent.data?.find((o) => o.status === "queued" || o.status === "running");
+  const busy = going || !!running;
   // An action that someone else started shows up here as well.
   useEffect(() => { if (running) setShown((s) => s ?? running.id); }, [running]);
   const can = (name: string) => (usable ? actions?.find((a) => a.action === name) : undefined);
   const general = usable ? actions?.filter((a) => !a.target) ?? [] : [];
   const reload = recent.reload;
-  const started = useCallback((id: string) => { setAsked(undefined); setMine(id); setShown(id); void reload(); }, [reload]);
+  const ended = useCallback(async () => { await reload(); setGoing(false); }, [reload]);
+  const started = useCallback((id: string) => { setAsked(undefined); setGoing(true); setMine(id); setShown(id); void reload(); }, [reload]);
   return (
-    <Context.Provider value={{ can, busy: !!running, ask: (name, target = "") => {
+    <Context.Provider value={{ can, busy, ask: (name, target = "") => {
       const action = can(name);
       if (action) setAsked({ action, target });
     } }}>
       {general.length > 0 && (
         <section className="control" aria-label="Control">
-          {general.map((a) => <button key={a.action} className={a.action === "host.poweroff" ? "danger" : ""} disabled={!!running}
+          {general.map((a) => <button key={a.action} className={a.action === "host.poweroff" ? "danger" : ""} disabled={busy}
             onClick={() => setAsked({ action: a, target: "" })}>{a.label}</button>)}
         </section>
       )}
@@ -35,7 +40,7 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
         <Notice kind="warn">Fleet can only look at this server. To control it, use "Add server" again and choose "Look and control".</Notice>
       )}
       {asked && <Question host={host} {...asked} close={() => setAsked(undefined)} started={started} />}
-      {shown && <Live key={shown} id={shown} jump={shown === mine} close={() => setShown(undefined)} ended={reload} />}
+      {shown && <Live key={shown} id={shown} jump={shown === mine} close={() => setShown(undefined)} ended={ended} />}
       {children}
     </Context.Provider>
   );
@@ -44,8 +49,7 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
 function Question({ host, action, target, close, started }:
   { host: HostDetails; action: Action; target: string; close: () => void; started: (id: string) => void }) {
   const box = useRef<HTMLDialogElement>(null);
-  const [code, setCode] = useState("");
-  const [needed, setNeeded] = useState(false);
+  const { field, guard } = useFreshCode();
   const [bad, setBad] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (!box.current?.open) box.current?.showModal(); }, []);
@@ -53,13 +57,8 @@ function Question({ host, action, target, close, started }:
     if (busy) return;
     setBusy(true); setBad("");
     try {
-      if (needed) { await api("POST", "/auth/fresh-code", { code }); setNeeded(false); setCode(""); }
-      const op = await api<Operation>("POST", `/hosts/${host.id}/operations`, { action: action.action, target });
-      started(op.id);
-      return;
-    } catch (e) {
-      if (e instanceof ApiError && e.code === "code_needed") setNeeded(true); else setBad(message(e));
-    }
+      await guard(async () => started((await api<Operation>("POST", `/hosts/${host.id}/operations`, { action: action.action, target })).id));
+    } catch (e) { setBad(message(e)); }
     setBusy(false);
   };
   return (
@@ -67,11 +66,7 @@ function Question({ host, action, target, close, started }:
       <form method="dialog" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         <h2 id="question">{action.label}{target && `: ${target}`}</h2>
         <p>On <strong>{host.name}</strong> ({host.address}). {action.effect}</p>
-        {needed && (
-          <label className="field"><span>New code from your authenticator app</span>
-            <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" autoFocus required />
-            <small>Risky actions need a code from the last 5 minutes.</small></label>
-        )}
+        {field}
         <Notice>{bad}</Notice>
         <div className="row">
           <button type="button" onClick={() => box.current?.close()}>Cancel</button>
@@ -91,15 +86,20 @@ export function Status({ op }: { op: Operation }) {
   return <span className={`state ${TONE[op.status][0]}`}>{TONE[op.status][1]}</span>;
 }
 
-/** Output that grows while the action runs. */
+function took(op: Operation): string {
+  if (!op.finished_at) return "";
+  const s = Math.max(0, (Date.parse(op.finished_at) - Date.parse(op.created_at)) / 1000);
+  return s < 10 ? `${s.toFixed(1)} s` : s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;
+}
+
+/** One action, with output that grows while it runs. */
 function Live({ id, close, ended, jump = false }: { id: string; jump?: boolean; close?: () => void; ended?: () => void }) {
   const [op, setOp] = useState<Operation>();
   const [bad, setBad] = useState("");
-  const end = useRef<HTMLPreElement>(null);
   const top = useRef<HTMLElement>(null);
   useEffect(() => { if (jump) top.current?.scrollIntoView({ block: "center" }); }, [jump]);
   useEffect(() => {
-    let on = true, timer: ReturnType<typeof setTimeout>;
+    let on = true, timer: ReturnType<typeof setTimeout>, pause = 150;
     const load = async () => {
       let again = true;
       try {
@@ -108,22 +108,23 @@ function Live({ id, close, ended, jump = false }: { id: string; jump?: boolean; 
         setOp(next); setBad(""); again = isOpen(next);
         if (!again) ended?.();
       } catch (e) { if (on) setBad(message(e)); again = !(e instanceof ApiError && [401, 404].includes(e.status)); }
-      if (on && again) timer = setTimeout(load, 1000);
+      if (on && again) timer = setTimeout(load, pause = Math.min(1000, pause * 1.4));
     };
     void load();
     return () => { on = false; clearTimeout(timer); };
   }, [id, ended]);
-  useEffect(() => { const e = end.current; if (e) e.scrollTop = e.scrollHeight; }, [op?.output]);
+  // Docker only repeats the name of the container. That says nothing.
+  const output = op?.output?.trim() === op?.target ? "" : op?.output ?? "";
   return (
-    <section className="live" aria-live="polite" ref={top}>
+    <section className="live" ref={top}>
       <Notice>{bad}</Notice>
       {op && (
         <>
-          <div className="row"><strong>{op.label}{op.target && `: ${op.target}`}</strong><Status op={op} />
+          <div className="row" role="status"><strong>{op.label}{op.target && `: ${op.target}`}</strong><Status op={op} /><small>{took(op)}</small>
             {close && !isOpen(op) && <button onClick={close}>Close</button>}</div>
           {op.note && op.note !== "Done" && <p>{op.note}</p>}
-          {op.output && <pre ref={end} tabIndex={0}>{op.output}</pre>}
-          {isOpen(op) && !op.output && <p className="dim">Waiting for the first message. You can leave this page, it goes on.</p>}
+          {output ? <Output text={output} running={isOpen(op)} />
+            : isOpen(op) && <p className="dim">Waiting for the first message. You can leave this page, it goes on.</p>}
         </>
       )}
     </section>

@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from starlette.middleware.gzip import GZipMiddleware
 
 from . import __version__, alerts, operations, poller, servers, tokens
 from .api import router
@@ -71,8 +72,9 @@ async def protect(request: Request, call_next: Callable[[Request], Awaitable[Res
     response: Response = blocked(request) or await call_next(request)
     for k, v in HEADERS.items():
         response.headers[k] = v
-    if not request.url.path.startswith("/assets/"):
-        response.headers["Cache-Control"] = "no-store"
+    # The names of these files change with their content. Everything else can be private.
+    lasting = request.url.path.startswith("/assets/") and response.status_code in (200, 304)
+    response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if lasting else "no-store"
     return response
 
 
@@ -129,7 +131,8 @@ def no_such_api(rest: str) -> JSONResponse:
 
 web = get_settings().web_dir
 if web.is_dir():
-    app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")
+    # Compressed only here: answers of the API hold secrets, and compressing those can give them away.
+    app.mount("/assets", GZipMiddleware(StaticFiles(directory=web / "assets")), name="assets")
 
     @app.get("/{path:path}", include_in_schema=False)
     def page(path: str) -> FileResponse:

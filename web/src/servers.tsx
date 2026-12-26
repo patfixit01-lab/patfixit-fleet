@@ -175,46 +175,46 @@ function Details({ id, admin }: { id: number; admin: boolean }) {
       <div className="row head"><h1>{h.name}</h1><State host={h} /></div>
       <Notice>{error || bad}</Notice>
       <ControlArea host={h}>
-      {h.problems.length > 0 && <ul className="log">{h.problems.map((p) =>
-        <li key={p.text} className={`problem single ${p.level}`}><span>{p.text}</span></li>)}</ul>}
-      <FailedServices names={s?.failed_services ?? []} />
-      {h.status === "blocked" && <p>If you installed this server again, that is normal: connect it again with "Add server". If you
-        didn't, someone else may be answering at this address.</p>}
-      {!h.online && h.seen_at && <p className="dim">These are old numbers, from {when(h.seen_at)}.</p>}
-      {s && (
-        <>
-          <div className="columns">
-            <section>
-              <Bar label="CPU" percent={s.cpu} />
-              <Bar label="Memory" percent={s.memory} text={`${size(s.memory_used)} of ${size(s.memory_total)}`} />
-              {s.swap_total > 0 && <Bar label="Swap" percent={(100 * s.swap_used) / s.swap_total} text={`${size(s.swap_used)} of ${size(s.swap_total)}`} />}
-              {s.disks.map((d) => <Bar key={d.mount} label={`Disk ${d.mount}`} percent={d.percent} text={`${size(d.free)} free`} />)}
-            </section>
-            <dl>
-              <dt>Address</dt><dd>{h.address}</dd>
-              <dt>System</dt><dd>{s.os}{s.model && `, ${s.model}`}</dd>
-              <dt>Kernel</dt><dd>{s.kernel}, {s.arch}</dd>
-              <dt>Up</dt><dd>{duration(s.uptime)}</dd>
-              <dt>Load</dt><dd>{s.load} on {s.cores} {s.cores === 1 ? "core" : "cores"}</dd>
-              {s.temperature !== null && <><dt>Temperature</dt><dd>{Math.round(s.temperature)} °C</dd></>}
-              {s.rx !== null && s.tx !== null && <><dt>Network</dt><dd>{size(s.rx)}/s in, {size(s.tx)}/s out</dd></>}
-            </dl>
-          </div>
-          <h2>Last 24 hours</h2>
-          <History rows={h.history} />
-        </>
-      )}
-      {h.online && <Apps host={h} />}
-      <h2>Containers</h2>
-      {h.docker === "ok" && h.containers.length > 0 ? (
-        <>
-          {h.containers.length > 8 && <input type="search" aria-label="Search containers" placeholder="Search" value={search}
-            onChange={(e) => setSearch(e.target.value)} />}
-          <ul className="containers">{containers.map((c) => <ContainerRow key={c.name} c={c} hostId={h.id} />)}</ul>
-          {h.containers_at && <p className="dim">Checked {when(h.containers_at)}, every 30 seconds while the server is online.</p>}
-        </>
-      ) : <p>{h.docker === "ok" ? "Docker runs, without any container." : h.docker === "missing" ? "Docker isn't installed on this server."
-        : h.docker ? "Docker is installed but doesn't answer." : "Not checked yet."}</p>}
+        {h.problems.length > 0 && <ul className="log">{h.problems.map((p) =>
+          <li key={p.text} className={`problem single ${p.level}`}><span>{p.text}</span></li>)}</ul>}
+        <FailedServices names={s?.failed_services ?? []} />
+        {h.status === "blocked" && <p>If you installed this server again, that is normal: connect it again with "Add server". If you
+          didn't, someone else may be answering at this address.</p>}
+        {!h.online && h.seen_at && <p className="dim">These are old numbers, from {when(h.seen_at)}.</p>}
+        {s && (
+          <>
+            <div className="columns">
+              <section>
+                <Bar label="CPU" percent={s.cpu} />
+                <Bar label="Memory" percent={s.memory} text={`${size(s.memory_used)} of ${size(s.memory_total)}`} />
+                {s.swap_total > 0 && <Bar label="Swap" percent={(100 * s.swap_used) / s.swap_total} text={`${size(s.swap_used)} of ${size(s.swap_total)}`} />}
+                {s.disks.map((d) => <Bar key={d.mount} label={`Disk ${d.mount}`} percent={d.percent} text={`${size(d.free)} free`} />)}
+              </section>
+              <dl>
+                <dt>Address</dt><dd>{h.address}</dd>
+                <dt>System</dt><dd>{s.os}{s.model && `, ${s.model}`}</dd>
+                <dt>Kernel</dt><dd>{s.kernel}, {s.arch}</dd>
+                <dt>Up</dt><dd>{duration(s.uptime)}</dd>
+                <dt>Load</dt><dd>{s.load} on {s.cores} {s.cores === 1 ? "core" : "cores"}</dd>
+                {s.temperature !== null && <><dt>Temperature</dt><dd>{Math.round(s.temperature)} °C</dd></>}
+                {s.rx !== null && s.tx !== null && <><dt>Network</dt><dd>{size(s.rx)}/s in, {size(s.tx)}/s out</dd></>}
+              </dl>
+            </div>
+            <h2>Last 24 hours</h2>
+            <History rows={h.history} />
+          </>
+        )}
+        {h.online && <Apps host={h} />}
+        <h2>Containers</h2>
+        {h.docker === "ok" && h.containers.length > 0 ? (
+          <>
+            {h.containers.length > 8 && <input type="search" aria-label="Search containers" placeholder="Search" value={search}
+              onChange={(e) => setSearch(e.target.value)} />}
+            <ul className="containers">{containers.map((c) => <ContainerRow key={c.name} c={c} hostId={h.id} />)}</ul>
+            {h.containers_at && <p className="dim">Checked {when(h.containers_at)}, every 30 seconds while the server is online.</p>}
+          </>
+        ) : <p>{h.docker === "ok" ? "Docker runs, without any container." : h.docker === "missing" ? "Docker isn't installed on this server."
+          : h.docker ? "Docker is installed but doesn't answer." : "Not checked yet."}</p>}
       </ControlArea>
       {admin && (
         <>

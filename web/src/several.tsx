@@ -1,11 +1,13 @@
 /** The command center: one action on many servers. */
-import { useState } from "react";
-import { type Action, api, ApiError, type Host, type Operation } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { type Action, api, type Host, type Operation } from "./api";
 import { Status } from "./control";
-import { Field, Form, Notice, useLoad } from "./ui";
+import { useFreshCode } from "./fresh";
+import { Form, Notice, useLoad } from "./ui";
 
 const NAMES = ["apps.check", "host.diagnose", "apps.backup", "apps.update", "host.cleanup"];
 const IN_TURN = ["apps.update", "host.cleanup"];
+const usableHost = (h: Host) => h.control && h.status === "active" && h.online;
 type Answer = Operation | { host_id: number; error: string };
 
 export function byCustomer(hosts: Host[]): [string, Host[]][] {
@@ -14,23 +16,50 @@ export function byCustomer(hosts: Host[]): [string, Host[]][] {
   return [...groups].sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
 }
 
-export function CommandCenter() {
+/** On the overview: the everyday actions, one click away. */
+export function QuickActions({ hosts, admin }: { hosts: Host[]; admin: boolean }) {
+  const { data: actions } = useLoad<Action[]>("/actions");
+  const usable = NAMES.map((n) => actions?.find((a) => a.action === n)).filter((a): a is Action => !!a);
+  const active = hosts.filter((h) => h.status === "active");
+  const lookOnly = active.filter((h) => !h.control);
+  if (!usable.length || !active.length) return null;
+  return (
+    <>
+      <h2>Control</h2>
+      {lookOnly.length > 0 && (
+        <div className="notice warn row">
+          <span>{lookOnly.length === active.length ? "Fleet can only look at your servers so far." : `Look only: ${lookOnly.map((h) => h.name).join(", ")}.`}
+            {" "}To control {lookOnly.length === 1 ? "it" : "them"}, connect again with "Look and control".</span>
+          {admin && <a className="button" href="#servers/add">Switch on control</a>}
+        </div>
+      )}
+      {lookOnly.length < active.length && (
+        <section className="control" aria-label="Control all servers">
+          {usable.map((a) => <a key={a.action} className="button" href={`#command/${a.action}`}>{a.label}</a>)}
+        </section>
+      )}
+    </>
+  );
+}
+
+export function CommandCenter({ start }: { start: string }) {
   const { data: hosts, error } = useLoad<Host[]>("/hosts", 10);
   const { data: actions } = useLoad<Action[]>("/actions");
   const [chosen, setChosen] = useState<number[]>([]);
-  const [name, setName] = useState("apps.check");
-  const [needed, setNeeded] = useState(false);
-  const [code, setCode] = useState("");
+  const [name, setName] = useState(NAMES.includes(start) ? start : "apps.check");
+  const { field, guard } = useFreshCode();
+  const filled = useRef(false);  // coming from the overview: every server is chosen already
+  useEffect(() => {
+    if (!hosts || filled.current) return;
+    filled.current = true;
+    if (start) setChosen(hosts.filter(usableHost).map((h) => h.id));
+  }, [hosts, start]);
   const [answers, setAnswers] = useState<Answer[]>();
-  const ready = hosts?.filter((h) => h.control && h.status === "active" && h.online) ?? [];
+  const ready = hosts?.filter(usableHost) ?? [];
   const usable = NAMES.map((n) => actions?.find((a) => a.action === n)).filter((a): a is Action => !!a);
   const picked = chosen.filter((id) => ready.some((h) => h.id === id));
   const toggle = (ids: number[], on: boolean) => setChosen((c) => (on ? [...new Set([...c, ...ids])] : c.filter((x) => !ids.includes(x))));
-  const run = async () => {
-    if (needed) { await api("POST", "/auth/fresh-code", { code }); setNeeded(false); setCode(""); }
-    try { setAnswers(await api<Answer[]>("POST", "/operations", { action: name, host_ids: picked })); }
-    catch (e) { if (e instanceof ApiError && e.code === "code_needed") setNeeded(true); else throw e; }
-  };
+  const run = () => guard(async () => setAnswers(await api<Answer[]>("POST", "/operations", { action: name, host_ids: picked })));
   if (answers) return <Results answers={answers} hosts={hosts ?? []} back={() => setAnswers(undefined)} />;
   return (
     <>
@@ -60,8 +89,7 @@ export function CommandCenter() {
               </fieldset>
             );
           })}
-          {needed && <Field label="New code from your authenticator app" value={code} onChange={(e) => setCode(e.target.value)}
-            inputMode="numeric" autoComplete="one-time-code" autoFocus required />}
+          {field}
         </Form>
       )}
     </>

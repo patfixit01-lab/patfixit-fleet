@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/v1")
 KEEP_DAYS, KEEP_OUTPUT = 30, 200_000
 GIVE_UP = timedelta(minutes=15)  # without any answer
 GIVE_UP_OFF = timedelta(minutes=1)  # after switching a server off, silence is what we expect
-FOLLOW_EVERY = 1.0
+FOLLOW_EVERY = 1.0  # at the most. It starts quicker, because most actions take less than a second
 # Colors and cursor movements first, then every other control character except newline and tab.
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-_]")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
@@ -200,7 +200,11 @@ async def run(op_id: str) -> None:
                                 note="Fleet no longer talks to this server")
         return
     connection: Any = None
-    offset, sent, last_answer, tries = op.offset, op.status == "running", now(), 0
+    offset, sent, last_answer, tries, pause = op.offset, op.status == "running", now(), 0, FOLLOW_EVERY / 8
+    # The connection that reads this server is open already. If it fails, the action gets one of its own.
+    known, shared = poller.live.get(t.id, (None, None))
+    if known == t:
+        connection = shared
     try:
         while True:
             try:
@@ -237,9 +241,9 @@ async def run(op_id: str) -> None:
                 await run_in_threadpool(poller.block, t.id, str(e))
                 return
             except Trouble as e:
-                if connection:
+                if connection and connection is not shared:
                     connection.abort()
-                    connection = None
+                connection = None
                 tries += 1
                 if not sent and tries >= 3:
                     await run_in_threadpool(change, op_id, status="failed", note=f"Nothing was started. {e}"[:300])
@@ -252,9 +256,10 @@ async def run(op_id: str) -> None:
                     return
                 if sent:
                     await run_in_threadpool(change, op_id, note="No connection right now. Still trying.")
-            await asyncio.sleep(FOLLOW_EVERY if connection else 3)
+            await asyncio.sleep(pause if connection else 3)
+            pause = min(FOLLOW_EVERY, pause * 1.5)
     finally:
-        if connection:
+        if connection and connection is not shared:
             connection.abort()
 
 
@@ -278,6 +283,29 @@ def open_operations() -> list[str]:
     return ready
 
 
+class Bell:
+    """Lets a request, which runs in another thread, wake the loop below at once."""
+
+    def __init__(self) -> None:
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.event = asyncio.Event()
+
+    def ring(self) -> None:
+        if self.loop and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self.event.set)
+
+    async def wait(self, seconds: float) -> None:
+        self.loop = asyncio.get_running_loop()
+        try:
+            await asyncio.wait_for(self.event.wait(), seconds)
+        except TimeoutError:
+            pass
+        self.event.clear()
+
+
+bell = Bell()
+
+
 async def supervise() -> None:
     """Follows every open operation, also those from before a restart of Fleet."""
     tasks: dict[str, asyncio.Task[None]] = {}
@@ -294,7 +322,7 @@ async def supervise() -> None:
                     if not task.cancelled() and task.exception():
                         log.error("operation %s: %s", op_id, type(task.exception()).__name__)
                     del tasks[op_id]
-            await asyncio.sleep(1)
+            await bell.wait(1)
     finally:
         for task in tasks.values():
             task.cancel()
@@ -366,6 +394,7 @@ def start(host_id: int, body: NewOperation, c: Reader, request: Request, db: Db)
     db.execute(delete(Operation).where(Operation.created_at < now() - timedelta(days=KEEP_DAYS)))
     op = create(db, h, c, client_ip(request), body.action, body.target)
     db.commit()
+    bell.ring()
     return show(op)
 
 
@@ -385,6 +414,7 @@ def start_on_several(body: Several, c: Reader, request: Request, db: Db) -> list
             detail: Any = e.detail
             answers.append({"host_id": host_id, "error": detail["message"]})
     db.commit()
+    bell.ring()
     return answers
 
 

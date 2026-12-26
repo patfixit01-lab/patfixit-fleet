@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests install.sh on a THROWAWAY Ubuntu 24.04 or 26.04 machine. It installs and deletes Fleet with all its data.
+# Tests install.sh on a THROWAWAY Ubuntu 22.04, 24.04 or 26.04 machine. It installs and deletes Fleet with all its data.
 # Used by CI. Needs sudo, python3-venv and Google Chrome.
 set -euo pipefail
 cd "$(dirname "$0")/.."

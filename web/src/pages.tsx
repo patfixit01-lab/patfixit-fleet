@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import { api, type Device, type Entry, type Host, type Me, type Overview, type Role, type User } from "./api";
 import { Alerts } from "./alerts";
 import { HostGrid } from "./servers";
+import { QuickActions } from "./several";
 import { Tokens } from "./tokens";
 import { Field, Form, message, Notice, useLoad, when } from "./ui";
 
@@ -39,6 +40,7 @@ export function OverviewPage({ me }: { me: Me }) {
             tone={s.problems ? "bad" : ""} />
         </div>
       )}
+      <QuickActions hosts={connected} admin={me.role === "admin"} />
       {troubled.length > 0 && (
         <>
           <h2>Needs a look</h2>
@@ -46,6 +48,7 @@ export function OverviewPage({ me }: { me: Me }) {
             {troubled.flatMap((h) => h.problems.map((p) => (
               <li key={`${h.id} ${p.text}`} className={`problem ${p.level}`}>
                 <a href={`#servers/${h.id}`}>{h.name}</a><span>{p.text}</span>
+                <a className="button" href={`#servers/${h.id}`} aria-label={`Look at ${h.name}: ${p.text}`}>{h.control ? "Fix" : "Open"}</a>
               </li>
             )))}
           </ul>
