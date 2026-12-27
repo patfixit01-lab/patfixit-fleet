@@ -4,6 +4,7 @@ import { adminApi } from "./fresh";
 import { Alerts } from "./alerts";
 import { HostGrid } from "./servers";
 import { QuickActions } from "./several";
+import { TermixAddress } from "./ssh";
 import { Tokens } from "./tokens";
 import { ago, Field, Form, message, Notice, useLoad, when } from "./ui";
 
@@ -237,7 +238,7 @@ export function AccountPage({ me, theme }: { me: Me; theme: ReactNode }) {
           required value={fresh} onChange={(e) => setFresh(e.target.value)} />
         <Notice kind="good">{done}</Notice>
       </Form>
-      {me.role === "admin" && <><Alerts /><Tokens /></>}
+      {me.role === "admin" && <><TermixAddress /><Alerts /><Tokens /></>}
     </>
   );
 }

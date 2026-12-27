@@ -95,6 +95,7 @@ a[href="#servers"] { display: inline-block; padding: .3rem 0; margin-bottom: .5r
 nav a[href="#servers"] { display: grid; padding: 0 .8rem; margin: 0; }
 .head { margin: .5rem 0 1rem; }
 .head h1 { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.head > .wide { flex: 1 1 100%; }
 .end { margin-top: 2rem; }
 .tile strong.bad { color: var(--bad); }
 .hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); gap: 1rem; }

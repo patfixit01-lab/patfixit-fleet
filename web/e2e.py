@@ -204,7 +204,22 @@ def control_this_machine(page):
     page.locator(".host").click()
 
 
+def ssh_button(page):
+    """The page behind the address isn't opened here."""
+    page.get_by_role("button", name="SSH", exact=True).click()
+    box = page.get_by_label("SSH to")
+    expect(box.get_by_role("link", name="Open Termix")).to_have_attribute("href", "https://termix.example:8443")
+    box.get_by_label("Your user on this server").fill("anna")
+    expect(box.locator("pre")).to_contain_text("anna@")
+    no_sideways_scroll(page, "21-ssh")
+    page.get_by_role("button", name="SSH", exact=True).click()
+
+
 def connect_this_machine(desk, phone):
+    desk.get_by_role("link", name="Settings").click()  # early, while the login's one-time code still counts
+    desk.get_by_label("Address of Termix").fill("https://termix.example:8443")
+    desk.get_by_role("button", name="Save", exact=True).click()
+    expect(desk.get_by_text("Saved.", exact=True)).to_be_visible()
     desk.get_by_role("link", name="Servers", exact=True).click()
     desk.get_by_role("link", name="Add server").click()
     expect(desk.get_by_label("Look and control")).to_be_checked()
@@ -236,6 +251,7 @@ def connect_this_machine(desk, phone):
     if "--docker" in sys.argv:
         expect(desk.locator(".containers strong", has_text="patfixit-fleet-app-1")).to_be_visible(timeout=60000)
     no_sideways_scroll(desk, "11-server")
+    ssh_button(desk)
     if "--docker" in sys.argv:
         control_this_machine(desk)
     if "--docker" in sys.argv:

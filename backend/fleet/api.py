@@ -77,8 +77,13 @@ class UserChange(BaseModel):
     status: Literal["active", "disabled"] | None = None
 
 
+# No name or password in it, and nothing but http and https: the browser of everyone opens it.
+WEB_ADDRESS = r"^\s*(https?://[A-Za-z0-9.-]+(:\d{1,5})?(/[A-Za-z0-9._~/-]*)?)?\s*$"
+
+
 class SettingsChange(BaseModel):
-    signup: bool
+    signup: bool | None = None
+    termix: Annotated[str, Field(max_length=200, pattern=WEB_ADDRESS)] | None = None
 
 
 def valid_username(name: str) -> str:
@@ -379,15 +384,17 @@ def refuse_user(user_id: int, s: Admin, request: Request, db: Db) -> None:
 
 @router.get("/settings")
 def read_settings(s: Admin, db: Db) -> dict[str, Any]:
-    return {"signup": bool(get_setting(db, "signup", True))}
+    return {"signup": bool(get_setting(db, "signup", True)), "termix": str(get_setting(db, "termix", ""))}
 
 
 @router.patch("/settings")
 def change_settings(body: SettingsChange, s: FreshAdmin, request: Request, db: Db) -> dict[str, Any]:
-    put_setting(db, "signup", body.signup)
-    audit.write(db, s.user.username, client_ip(request), "settings.change", f"signup={body.signup}")
+    for key, value in body.model_dump(exclude_none=True).items():
+        value = value.strip() if isinstance(value, str) else value
+        put_setting(db, key, value)
+        audit.write(db, s.user.username, client_ip(request), "settings.change", f"{key}={value}")
     db.commit()
-    return {"signup": body.signup}
+    return read_settings(s, db)
 
 
 @router.get("/audit")

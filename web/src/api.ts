@@ -33,7 +33,7 @@ export interface Running extends Container {
   kind: "container" | "service"; host_id: number; host: string; address: string; customer: string; control: boolean; online: boolean; agent: number; platform: "linux" | "windows";
 }
 export type Said = { kind: "output"; text: string; exit: number | null } | { kind: "action"; action: string; target: string; label: string };
-export interface HostDetails extends Host { containers: Container[]; services: Service[]; containers_at: string | null; history: (number | null)[][] }
+export interface HostDetails extends Host { containers: Container[]; services: Service[]; containers_at: string | null; history: (number | null)[][]; ssh: { termix: string; port: number } }
 export interface Action { action: string; label: string; target: "" | "container" | "app" | "service"; code: boolean; effect: string; windows: boolean }
 export interface Operation {
   id: string; host_id: number; host: string; action: string; label: string; target: string; by: string;
