@@ -12,15 +12,15 @@ One command center for all your self-hosted servers, in the browser on a compute
 |---|---|
 | **See** | CPU, memory, disk, temperature, network, services and containers of all servers, live, with a 24-hour chart and a list of what needs a look |
 | **Every app on one page** | All containers of all servers, and apps outside Docker that listen on the network. Found by themselves, with buttons to open, start, stop, restart and read logs |
-| **SSH button** | Opens your own [Termix](https://github.com/Termix-SSH/Termix) for a full shell, and gives you the `ssh` command to copy. Termix has its own login and keys. Set its address under Settings |
+| **SSH button** | Opens your [Termix](https://github.com/Termix-SSH/Termix) for a full shell, and gives you the `ssh` command to copy. Termix has its own login and keys. Fleet finds a Termix on your servers by itself. Guacamole, for remote desktops, too |
 | **Command line** | `docker ps`, `docker restart NAME`, `systemctl status NAME`, `journalctl -u NAME`, `df -h` and more, on one or many servers. A [fixed list](docs/SECURITY-AND-OPERATIONS.md#the-command-line), not a shell |
-| **Discovery** | What is new, changed or gone on all servers, other devices in the network, and an [Integrations Center](docs/DISCOVERY.md) where you approve health checks |
+| **Discovery** | What is new, changed or gone on all servers, other devices in the network, and an [Integrations Center](docs/DISCOVERY.md) with a health check for each known app. Under Discovery, Settings you can make it ask first |
 | **Windows** | State, services, containers, restart. Tested on Windows Server 2022 and 2025. Server 2019, Windows 10 and 11 should work, but were not tested. [Differences](docs/WINDOWS.md) |
 | **Services** | List, status, logs, start, stop, restart |
 | **Containers** | Start, stop, restart, logs, details |
-| **Apps** | Install any of the 36 apps in the [PatFixIt](https://github.com/patfixit01-lab/patfixit-homelab) catalog, update with automatic rollback, remove (data stays), open |
-| **Servers** | Back up, check for updates, run a check-up, clean up images, restart failed services, restart, switch off |
-| **Command center** | One action on many servers. Updates go one server at a time and stop when one fails |
+| **Apps** | Install any of the 36 apps in the [PatFixIt](https://github.com/patfixit01-lab/patfixit-homelab) catalog, several in one go. Open them to your network, update with automatic rollback, remove (data stays). Each app says how to log in the first time |
+| **Servers** | Back up and test the backup, check for and install system updates, run a check-up, clean up images, restart failed services, restart, switch off |
+| **Command center** | Tabs: Apps, Install apps, Manage servers, Command line, Many servers, Discovery. On many servers, updates go one server at a time and stop when one fails |
 | **Customers** | Group servers by customer, search, select a whole customer. Each user sees only the customers that an admin chose for them |
 | **Alerts** | Telegram and ntfy: when a problem stays, and when it is over |
 | **API** | Tokens for your own scripts, read-only or with everyday actions. See [the API](docs/API.md) |
@@ -176,7 +176,7 @@ To stop new requests, untick "People on this network can request an account" und
 ## Step 8: Control your servers
 
 1. **One server:** open it under **Servers**. The buttons are at the top, apps and containers below. Each action says what it does and asks first.
-2. **All servers:** open **Command center**. It has the command line, one action for many servers, and every app with its buttons.
+2. **All servers:** open **Command center**. **Apps** lists everything that runs. **Install apps** puts several apps on a server. **Manage servers** has every button for one server. **Many servers** starts one action on all of them.
 3. **Follow it:** output appears live. You can leave the page; the action goes on and stays under **Activity** for 30 days.
 4. **Customers:** open a server, scroll to **Name and customer**. Then choose under **Users** who sees which customer.
 5. **Alerts:** open **Settings**, fill in Telegram or ntfy, and press **Send a test**.

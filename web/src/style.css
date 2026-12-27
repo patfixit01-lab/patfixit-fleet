@@ -253,3 +253,34 @@ textarea { font: inherit; color: var(--text); background: var(--field); border: 
 /* Customers */
 .sees { flex: 1 1 100%; }
 .sees fieldset { margin: .25rem 0 .5rem; }
+
+/* Command center, tabs */
+.groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+.groups .control { margin: 0; padding: .9rem 1rem 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; align-content: start; }
+.groups h3 { flex: 1 1 100%; color: var(--dim); font-size: .875rem; font-weight: 600; }
+.groups button { background: var(--field); }
+.pick { flex: none; flex-wrap: wrap; gap: .6rem; margin-bottom: 1.5rem; }
+.pick a { place-items: start; gap: .1rem; min-width: 9rem; padding: .6rem .9rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+.pick a[aria-current] { border-color: var(--accent); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--accent); }
+.head h2 { margin: 0; font-size: 1.35rem; overflow-wrap: anywhere; min-width: 0; }
+.containers .more { grid-column: 1 / -1; padding: .75rem 0 0; }
+.containers .more .control { margin: 0; }
+small.hint { color: var(--text); }
+.field.short { max-width: 20rem; margin-bottom: 1rem; }
+form:has(.catalog) { max-width: none; }
+form:has(.catalog) > button { justify-self: start; position: sticky; bottom: 1rem; box-shadow: 0 0 0 6px var(--bg); }
+form:has(.catalog) h2 { margin: .5rem 0 .6rem; text-transform: capitalize; }
+form:has(.catalog) input[type="search"] { margin: 0; }
+.bottom:empty { display: none; }
+.catalog { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); gap: .6rem; }
+.catalog label { display: flex; gap: .7rem; height: 100%; padding: .75rem .9rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; }
+.catalog label:has(input:checked:not(:disabled)) { border-color: var(--accent); }
+.catalog label.in { cursor: default; background: none; }
+.catalog input { width: 20px; height: 20px; margin: .15rem 0 0; accent-color: var(--accent); flex: none; }
+.catalog small { display: block; }
+details.notice summary { min-height: 0; }
+@media (max-width: 640px) {
+  nav.pick { position: static; border: 0; background: none; padding: 0; }
+  .pick a { flex: 1 1 45%; font-size: 1rem; }
+  form:has(.catalog) > button { bottom: 5rem; justify-self: stretch; }
+}

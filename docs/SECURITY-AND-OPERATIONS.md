@@ -33,13 +33,16 @@ The server has this list itself (`/usr/local/lib/patfixit-fleet/act`) and checks
 
 | Action | Role | New code |
 |---|---|---|
-| Start or restart a container, start a service, use the command line to look, check for updates, back up, check-up, read logs | operator | No |
+| Start or restart a container, start a service, use the command line to look, check for updates of apps and system, back up, test a backup, check-up, read logs | operator | No |
 | Stop a container, stop or restart a service, update apps | operator | Yes |
-| Install or remove an app, clean up images, restart or switch off the server | admin | Yes |
+| Install or remove an app, open an app to the network or close it again, install system updates, clean up images, restart or switch off the server | admin | Yes |
 
 - **Nothing runs twice.** Each action has a random number, and the server refuses to start a number again.
 - **One at a time** for each server. It goes on when the connection or Fleet is lost, and Fleet finds the result afterwards. Without an answer the result is "not known", never "done".
-- **On many servers:** only check, check-up, back up, update and clean up. The last two go one server after the other and stop when one fails.
+- **Several apps** can be installed in one go, one after the other. One that fails doesn't stop the rest, and those that wait can be cancelled.
+- **Open to the network:** some apps (Portainer, Termix, Dozzle, Nginx Proxy Manager's admin page and others) listen on their server only, because they can control it or have no password. An admin can open each one. Fleet then writes `docker-compose.override.yml` next to the app, which survives updates, and never touches such a file that you wrote yourself. Databases can't be opened.
+- **System updates** use the package manager (`apt`, `dnf` or `zypper`) and keep settings that you changed. They are refused on a Proxmox host.
+- **On many servers:** only check, check-up, back up, test the backup, update and clean up. Updates and clean-up go one server after the other and stop when one fails.
 - **Removing an app keeps its data.** Deleting data and restoring a backup are not on the list. Neither are the firewall, SSH and user accounts.
 - **Services that the server or Fleet needs can't be stopped:** SSH, Docker, systemd, the network, Wi-Fi, VPNs, tunnels (`cloudflared`), the firewall and Proxmox. They can be restarted. Another name for one of them is recognized.
 - **Fleet can't stop itself:** its own containers are refused.

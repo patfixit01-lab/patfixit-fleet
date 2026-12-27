@@ -5,8 +5,9 @@ import { Status } from "./control";
 import { useFreshCode } from "./fresh";
 import { Form, Notice, useLoad } from "./ui";
 
-export const NAMES = ["apps.check", "host.diagnose", "apps.backup", "apps.update", "host.cleanup"];
-const IN_TURN = ["apps.update", "host.cleanup"];
+export const NAMES = ["apps.check", "host.diagnose", "apps.backup", "apps.verify", "system.check", "apps.update", "system.update", "host.cleanup"];
+const QUICK = ["apps.check", "host.diagnose", "apps.backup", "apps.update", "host.cleanup"];
+const IN_TURN = ["apps.update", "system.update", "host.cleanup"];
 // These actions belong to patfixit.sh, which runs on Linux only.
 const usableHost = (h: Host) => h.platform !== "windows" && h.control && h.status === "active" && h.online;
 type Answer = Operation | { host_id: number; error: string };
@@ -20,7 +21,7 @@ export function byCustomer(hosts: Host[]): [string, Host[]][] {
 /** On the overview: the everyday actions, one click away. */
 export function QuickActions({ hosts, admin }: { hosts: Host[]; admin: boolean }) {
   const { data: actions } = useLoad<Action[]>("/actions");
-  const usable = NAMES.map((n) => actions?.find((a) => a.action === n)).filter((a): a is Action => !!a);
+  const usable = QUICK.map((n) => actions?.find((a) => a.action === n)).filter((a): a is Action => !!a);
   const active = hosts.filter((h) => h.status === "active");
   const lookOnly = active.filter((h) => !h.control);
   if (!usable.length || !active.length) return null;
@@ -64,8 +65,6 @@ export function ManyServers({ start }: { start: string }) {
   if (answers) return <Results answers={answers} hosts={hosts ?? []} back={() => setAnswers(undefined)} />;
   return (
     <>
-      <a href="#command">Command center</a>
-      <h1>Many servers</h1>
       <Notice>{error}</Notice>
       <p>Run one action on many servers. Restarting and switching off stay on the page of each server, so that nobody stops all of them by mistake.</p>
       {hosts && actions && !usable.length ? <p>Your role can only look.</p> : hosts && !ready.length ? (
@@ -104,7 +103,7 @@ function Results({ answers, hosts, back }: { answers: Answer[]; hosts: Host[]; b
   const label = answers.map((a) => ("label" in a ? a.label : "")).find(Boolean);
   return (
     <>
-      <h1>{label ?? "Nothing was started"}</h1>
+      <h2>{label ?? "Nothing was started"}</h2>
       <ul className="list">
         {answers.map((a) => {
           const now = data?.find((o) => o.host_id === a.host_id) ?? ("id" in a ? a : undefined);

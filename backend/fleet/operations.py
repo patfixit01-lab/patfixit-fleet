@@ -402,7 +402,7 @@ def show(op: Operation, output: bool = False) -> dict[str, Any]:
 def actions(c: Reader) -> list[dict[str, Any]]:
     """What this caller may do."""
     return [{"action": k, "label": a.label, "target": a.target, "code": a.code, "effect": a.effect,
-             "windows": k in WINDOWS}
+             "windows": k in WINDOWS, "since": NEEDS.get(k, 1)}
             for k, a in ACTIONS.items() if ROLES.index(c.role) >= ROLES.index(a.role) and not (c.token and a.code)]
 
 

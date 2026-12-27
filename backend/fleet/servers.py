@@ -304,7 +304,8 @@ def running(c: Reader, db: Db) -> list[dict[str, Any]]:
         known = h.containers or {}
         for x in known.get("containers", []):
             product = product_of("container", x["name"], x["image"])
-            app = x["name"].removeprefix("patfixit_") if x["name"].startswith("patfixit_") else ""
+            named = re.fullmatch(r"patfixit_([a-z0-9][a-z0-9-]*)", x["name"])  # not its helpers, such as immich_db
+            app = named.group(1) if named else ""
             found.append(of | x | {"kind": "container", "product": product.name if product else "", "app": app,
                                    "hint": HINTS.get(app, ""), "database": app in DATABASES})
         found += [of | {"kind": "service", "name": x["name"], "image": x["description"], "state": "running",

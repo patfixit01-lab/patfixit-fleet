@@ -18,7 +18,7 @@ function Bar({ label, percent, text }: { label: string; percent: number | null; 
   );
 }
 
-function State({ host }: { host: Host }) {
+export function State({ host }: { host: Host }) {
   const worst = host.problems[0]?.level;
   const [tone, text] = host.status === "waiting" ? ["warn", "Waiting"] : host.status === "blocked" ? ["bad", "Blocked"]
     : host.online ? (worst === "critical" ? ["bad", "Problem"] : worst === "warning" ? ["warn", "Warning"] : ["good", "Online"])
@@ -169,7 +169,8 @@ function AddServer() {
   );
 }
 
-function Details({ id, admin, operator }: { id: number; admin: boolean; operator: boolean }) {
+/** embedded: inside the command center, with the list of servers above it. */
+export function Details({ id, admin, operator, embedded = false }: { id: number; admin: boolean; operator: boolean; embedded?: boolean }) {
   const { data: h, error, reload } = useLoad<HostDetails>(`/hosts/${id}`, 5);
   const [looking, setLooking] = useState(false);
   const [ask, setAsk] = useState(false);
@@ -189,8 +190,8 @@ function Details({ id, admin, operator }: { id: number; admin: boolean; operator
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   return (
     <>
-      <a href="#servers">All servers</a>
-      <div className="row head"><h1>{h.name}</h1><State host={h} />
+      {!embedded && <a href="#servers">All servers</a>}
+      <div className="row head">{embedded ? <h2>{h.name}</h2> : <h1>{h.name}</h1>}<State host={h} />
         {operator && h.status === "active" && <button disabled={looking} onClick={look}>{looking ? "Looking" : "Look now"}</button>}
         <SshButton host={h} admin={admin} /></div>
       <Notice>{error || bad}</Notice>
