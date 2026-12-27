@@ -1,0 +1,44 @@
+name: Every app
+
+# Installs each app of the catalog on a machine of its own, and looks whether it answers and whether Fleet knows it.
+on:
+  schedule:
+    - cron: "41 5 * * 3" # most apps use :latest, so they can break without a change here
+  workflow_dispatch:
+  pull_request:
+    paths: [deploy/test_apps.py, .github/workflows/apps.yml, backend/fleet/servers.py, backend/fleet/catalog.py]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      apps: ${{ steps.apps.outputs.apps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: apps
+        run: echo "apps=$(sudo python3 deploy/test_apps.py list)" | tee -a "$GITHUB_OUTPUT"
+
+  app:
+    needs: list
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJson(needs.list.outputs.apps) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: More free space for large images
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Install and look
+        env:
+          APP: ${{ matrix.app }}
+        run: sudo python3 -u deploy/test_apps.py "$APP"
