@@ -21,12 +21,12 @@ One command center for all your self-hosted servers, in the browser on a compute
 | **Apps** | Install any of the 36 apps in the [PatFixIt](https://github.com/patfixit01-lab/patfixit-homelab) catalog, update with automatic rollback, remove (data stays), open |
 | **Servers** | Back up, check for updates, run a check-up, clean up images, restart failed services, restart, switch off |
 | **Command center** | One action on many servers. Updates go one server at a time and stop when one fails |
-| **Customers** | Group servers by customer, search, select a whole customer |
+| **Customers** | Group servers by customer, search, select a whole customer. Each user sees only the customers that an admin chose for them |
 | **Alerts** | Telegram and ntfy: when a problem stays, and when it is over |
 | **API** | Tokens for your own scripts, read-only or with everyday actions. See [the API](docs/API.md) |
 | **People** | Password with one-time code, sign-up with approval, three roles, activity list and audit log |
 
-**Not built yet:** a full terminal, managing Proxmox and other apps through their own API, limiting a user to one customer (today every user sees every customer), MCP, and SAFE TO UNPLUG. See [the plan](#the-plan).
+**Not built yet:** a full terminal, managing Proxmox and other apps through their own API, MCP, and SAFE TO UNPLUG. See [the plan](#the-plan).
 
 ![The command center: one action, many servers](docs/images/command-center.png)
 
@@ -178,7 +178,7 @@ To stop new requests, untick "People on this network can request an account" und
 1. **One server:** open it under **Servers**. The buttons are at the top, apps and containers below. Each action says what it does and asks first.
 2. **All servers:** open **Command center**. It has the command line, one action for many servers, and every app with its buttons.
 3. **Follow it:** output appears live. You can leave the page; the action goes on and stays under **Activity** for 30 days.
-4. **Customers:** open a server, scroll to **Name and customer**.
+4. **Customers:** open a server, scroll to **Name and customer**. Then choose under **Users** who sees which customer.
 5. **Alerts:** open **Settings**, fill in Telegram or ntfy, and press **Send a test**.
 
 "Not known" means that the connection was lost and Fleet can't tell how it ended. Look on the server before you try again.
@@ -253,7 +253,7 @@ Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 | F3 | Control, app catalog, backups, command center, customers, services, command line | Done |
 | 0.5 | Windows servers, discovery, Integrations Center, safe updates | **This version** |
 | After 0.5 | Tested backup each night, copy on another machine | On `main` |
-| Next | Users limited to one customer, schedules for checks | Planned |
+| Next | Schedules for checks, a second lock between customers in the database | Planned |
 | F4 | SAFE TO UNPLUG and maintenance mode. Needs a test on real hardware | Planned |
 | F5, F6 | Proxmox, and a decision about a terminal | Planned |
 

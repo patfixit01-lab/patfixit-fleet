@@ -21,6 +21,7 @@ from .auth import (
     clear_attempts,
     client_ip,
     count_attempt,
+    customers_of,
     end_sessions,
     load_session,
     now,
@@ -28,7 +29,7 @@ from .auth import (
     problem,
     start_session,
 )
-from .models import AuditEntry, LoginSession, RecoveryCode, Setting, User
+from .models import AuditEntry, Customer, LoginSession, Membership, RecoveryCode, Setting, User
 from .security import (
     USERNAME,
     check_password,
@@ -75,6 +76,8 @@ class NewPassword(BaseModel):
 class UserChange(BaseModel):
     role: Role | None = None
     status: Literal["active", "disabled"] | None = None
+    all_customers: bool | None = None
+    customers: Annotated[list[int], Field(max_length=500)] | None = None
 
 
 # No name or password in it, and nothing but http and https: the browser of everyone opens it.
@@ -108,7 +111,7 @@ def has_admin(db: Session) -> bool:
 
 def me(s: LoginSession) -> dict[str, Any]:
     return {"username": s.user.username, "role": s.user.role, "stage": s.stage, "csrf": s.csrf,
-            "code_ready": s.user.totp_confirmed}
+            "code_ready": s.user.totp_confirmed, "sees_nothing": customers_of(s.user) == frozenset()}
 
 
 # ---------------------------------------------------------------- Before login
@@ -337,7 +340,7 @@ def change_password(body: NewPassword, s: CurrentSession, request: Request, db: 
 def overview(c: Reader, db: Db) -> dict[str, Any]:
     """Only what Fleet really knows. A number is null when nothing can tell it, never zero."""
     waiting = None
-    numbers = overview_numbers(db)
+    numbers = overview_numbers(db, c)
     if c.role == "admin":
         waiting = db.scalar(select(func.count()).select_from(User).where(User.status == "pending"))
     else:
@@ -351,7 +354,16 @@ def overview(c: Reader, db: Db) -> dict[str, Any]:
 def users(s: Admin, db: Db) -> list[dict[str, Any]]:
     rows = db.scalars(select(User).order_by((User.status == "pending").desc(), User.username))
     return [{"id": u.id, "username": u.username, "role": u.role, "status": u.status,
-             "code_ready": u.totp_confirmed, "created_at": u.created_at, "self": u.id == s.user_id} for u in rows]
+             "code_ready": u.totp_confirmed, "created_at": u.created_at, "self": u.id == s.user_id,
+             "all_customers": u.role == "admin" or u.all_customers,
+             "customers": sorted(m.customer_id for m in u.memberships)} for u in rows]
+
+
+def rights(db: Session, user: User) -> str:
+    seen = "all"
+    if (numbers := customers_of(user)) is not None:
+        seen = ", ".join(db.scalars(select(Customer.name).where(Customer.id.in_(numbers)).order_by(Customer.name)))
+    return f"{user.role}/{user.status}, sees {seen or 'nothing'}"
 
 
 @router.patch("/users/{user_id}")
@@ -362,11 +374,19 @@ def change_user(user_id: int, body: UserChange, s: FreshAdmin, request: Request,
     user = db.get(User, user_id, with_for_update=True)
     if user is None:
         raise problem(404, "not_found", "This user doesn't exist.")
-    before = f"{user.role}/{user.status}"
+    before = rights(db, user)
+    if body.customers is not None:
+        wanted = set(body.customers)
+        if len(db.scalars(select(Customer.id).where(Customer.id.in_(wanted))).all()) != len(wanted):
+            raise problem(422, "no_such_customer", "One of these customers doesn't exist any more. Reload the page.")
+        kept = [m for m in user.memberships if m.customer_id in wanted]
+        user.memberships = kept + [Membership(customer_id=n) for n in wanted - {m.customer_id for m in kept}]
+    if body.all_customers is not None:
+        user.all_customers = body.all_customers
     user.role, user.status = body.role or user.role, body.status or user.status
     end_sessions(db, user.id)  # new rights start with a new login
     audit.write(db, s.user.username, client_ip(request), "user.change",
-                f"{user.username}: {before} -> {user.role}/{user.status}")
+                f"{user.username}: {before} -> {rights(db, user)}"[:200])
     db.commit()
     return {"role": user.role, "status": user.status}
 

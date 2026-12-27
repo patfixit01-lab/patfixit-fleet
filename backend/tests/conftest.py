@@ -49,7 +49,7 @@ def clean():
         c.execute(text("ALTER TABLE audit_log DISABLE TRIGGER USER"))
         c.execute(text("TRUNCATE users, recovery_codes, sessions, attempts, settings, audit_log, hosts, "
                        "host_metrics, join_codes, operations, api_tokens, alerts, inventory, "
-                       "discovery_events, integrations RESTART IDENTITY"))
+                       "discovery_events, integrations, customers, memberships RESTART IDENTITY"))
         c.execute(text("ALTER TABLE audit_log ENABLE TRIGGER USER"))
 
 
@@ -112,11 +112,13 @@ def admin(setup_code):
 
 @pytest.fixture
 def add_user(admin):
-    def add(name, role="viewer", ip="198.51.100.20"):
+    def add(name, role="viewer", ip="198.51.100.20", all_customers=True, customers=()):
         b = Browser(ip)
         assert b.call("POST", "/register", {"username": name, "password": PASSWORD}).status_code == 202
         uid = next(u["id"] for u in admin.call("GET", "/users").json() if u["username"] == name)
-        assert admin.call("PATCH", f"/users/{uid}", {"role": role, "status": "active"}).status_code == 200
+        assert admin.call("PATCH", f"/users/{uid}", {
+            "role": role, "status": "active", "all_customers": all_customers, "customers": list(customers)}
+                          ).status_code == 200
         b.login(name)
         b.id = uid
         return b

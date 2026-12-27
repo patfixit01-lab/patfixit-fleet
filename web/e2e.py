@@ -215,6 +215,36 @@ def ssh_button(page):
     page.get_by_role("button", name="SSH", exact=True).click()
 
 
+def answer_if_asked(page):
+    """'Is it you?' comes when the last code is older than 5 minutes. A code works once, so there is a second try."""
+    question = page.get_by_role("dialog").filter(has=page.get_by_role("heading", name="Is it you?"))
+    for later in (0, 30):
+        page.wait_for_timeout(1500)
+        if question.count():
+            question.get_by_label("New code from your authenticator app").fill(
+                pyotp.TOTP(secrets["boss"]).at(time.time() + later))
+            question.get_by_role("button", name="Confirm").click()
+
+
+def customers(page):
+    """The server gets a customer, and anna sees only that one."""
+    page.get_by_role("link", name="Servers", exact=True).click()
+    page.locator(".host").first.click()
+    page.get_by_label("Customer").fill("Acme")
+    page.get_by_role("button", name="Save", exact=True).click()
+    answer_if_asked(page)
+    expect(page.get_by_text("Saved.", exact=True)).to_be_visible()
+    page.get_by_role("link", name="Users").click()
+    expect(page.get_by_text("1 server", exact=True)).to_be_visible()
+    page.locator(".sees summary").click()
+    page.get_by_label("All servers and devices, also new ones").click()
+    answer_if_asked(page)
+    expect(page.locator(".sees summary")).to_have_text("Sees: nothing yet")
+    page.get_by_label("Acme", exact=True).click()
+    expect(page.locator(".sees summary")).to_have_text("Sees: Acme")
+    no_sideways_scroll(page, "22-customers")
+
+
 def connect_this_machine(desk, phone):
     desk.get_by_role("link", name="Settings").click()  # early, while the login's one-time code still counts
     desk.get_by_label("Address of Termix").fill("https://termix.example:8443")
@@ -265,6 +295,7 @@ def connect_this_machine(desk, phone):
     expect(phone.get_by_role("heading", name="Containers")).to_be_visible()
     assert phone.get_by_role("button", name="Remove from Fleet").count() == 0
     no_sideways_scroll(phone, "13-phone-server")
+    customers(desk)
 
 
 with sync_playwright() as p:
@@ -337,7 +368,7 @@ with sync_playwright() as p:
         connect_this_machine(desk, phone)
 
     desk.get_by_role("link", name="Audit log").click()
-    expect(desk.get_by_text("Account changed")).to_be_visible()
+    expect(desk.get_by_text("Account changed").first).to_be_visible()
     no_sideways_scroll(desk, "9-audit")
     desk.get_by_role("link", name="Users").click()
     desk.get_by_role("button", name="Switch off").click()

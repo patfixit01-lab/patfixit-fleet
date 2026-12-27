@@ -249,3 +249,7 @@ dl.wide { margin: .75rem 0 .25rem; font-size: .9rem; }
 dl .pair { display: contents; }
 textarea { font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: .5rem .9rem; width: 100%; }
 @media (max-width: 640px) { nav.tabs a { font-size: .9rem; padding: 0 .6rem; } .filter select { flex: 1 1 45%; } }
+
+/* Customers */
+.sees { flex: 1 1 100%; }
+.sees fieldset { margin: .25rem 0 .5rem; }

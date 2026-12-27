@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from . import alerts, audit, poller
 from .api import get_setting, put_setting
-from .auth import ROLES, Admin, Caller, Db, FreshAdmin, Reader, client_ip, now, problem
+from .auth import ROLES, Admin, Caller, Db, FreshAdmin, Reader, client_ip, now, own, problem
 from .catalog import APPS, MODULES, NETWORK, SERVER, VIRTUAL, Product, product_of, split_image
 from .db import get_engine
 from .models import Change, Host, Integration, Item
@@ -350,16 +350,16 @@ def advice(item: Item, product: Product | None, checked: bool, told: bool) -> li
     return a
 
 
-def connections(db: Session) -> list[dict[str, Any]]:
+def connections(db: Session, c: Caller) -> list[dict[str, Any]]:
     """The Integrations Center: every app, and what Fleet does or could do with it."""
-    hosts = {h.id: h for h in db.scalars(select(Host).where(Host.status != "waiting"))}
+    hosts = {h.id: h for h in db.scalars(select(Host).where(Host.status != "waiting", own(c, Host.id)))}
     active = {i.item_id: i for i in db.scalars(select(Integration))}
     channels, skip = alerts.load(db), {x.lower() for x in policy(db).exclude}
     told = bool(channels.ntfy_url or (channels.telegram_token and channels.telegram_chat))
     out: list[dict[str, Any]] = []
     count: dict[tuple[int, str], int] = {}
     places: dict[tuple[str, int], int] = {(i.address, i.port): i.item_id for i in active.values()}
-    q = select(Item).where(Item.kind.in_(("container", "service"))).order_by(Item.name)
+    q = select(Item).where(Item.kind.in_(("container", "service")), own(c, Item.host_id)).order_by(Item.name)
     for item in db.scalars(q):
         i, h = active.get(item.id), hosts.get(item.host_id or 0)
         if (
@@ -738,18 +738,27 @@ def operator(c: Caller) -> None:
 @router.get("/discovery")
 def state(c: Reader, db: Db) -> dict[str, Any]:
     last = get_setting(db, "discovery_state", {})
-    q = select(Item.kind, func.count()).where(Item.gone_at.is_(None)).group_by(Item.kind)
+    q = select(Item.kind, func.count()).where(Item.gone_at.is_(None), own(c, Item.host_id)).group_by(Item.kind)
     counts = {kind: n for kind, n in db.execute(q)}
+    p, everything = policy(db), c.customers is None  # both lists below hold names from all customers
     return {
-        "policy": policy(db),
+        "policy": p if everything else p.model_copy(update={"exclude": []}),
         "at": last.get("at"),
-        "errors": last.get("errors", {}),
+        "errors": last.get("errors", {}) if everything else {},
         "scanning": Asked.wanted,
         "counts": counts,
         "modules": MODULES,
-        "unreviewed": db.scalar(select(func.count()).select_from(Change).where(Change.reviewed_by == "")) or 0,
-        "available": sum(x["state"] == "available" and bool(x["key"]) for x in connections(db)),
-        "unhealthy": db.scalar(select(func.count()).select_from(Integration).where(Integration.health == "bad")) or 0,
+        "unreviewed": db.scalar(
+            select(func.count()).select_from(Change).where(Change.reviewed_by == "", own(c, Change.host_id))
+        )
+        or 0,
+        "available": sum(x["state"] == "available" and bool(x["key"]) for x in connections(db, c)),
+        "unhealthy": db.scalar(
+            select(func.count())
+            .select_from(Integration)
+            .where(Integration.health == "bad", own(c, Integration.host_id))
+        )
+        or 0,
     }
 
 
@@ -784,7 +793,7 @@ def scan_now(c: Reader, request: Request, db: Db) -> dict[str, str]:
 
 @router.get("/discovery/changes")
 def changes(c: Reader, db: Db, before: int | None = None, open_only: bool = False) -> list[dict[str, Any]]:
-    q = select(Change).order_by(Change.id.desc()).limit(100)
+    q = select(Change).where(own(c, Change.host_id)).order_by(Change.id.desc()).limit(100)
     if before:
         q = q.where(Change.id < before)
     if open_only:
@@ -815,7 +824,7 @@ def reviewed(body: Reviewed, c: Reader, request: Request, db: Db) -> None:
     operator(c)
     ids = db.scalars(
         update(Change)
-        .where(Change.id <= body.up_to, Change.reviewed_by == "")
+        .where(Change.id <= body.up_to, Change.reviewed_by == "", own(c, Change.host_id))
         .values(reviewed_by=c.name)
         .returning(Change.id)
     ).all()
@@ -827,9 +836,9 @@ def reviewed(body: Reviewed, c: Reader, request: Request, db: Db) -> None:
 @router.get("/inventory")
 def inventory(c: Reader, db: Db, kind: str = "", module: str = "", host_id: int | None = None) -> list[dict[str, Any]]:
     """For other modules and programs: everything that was found, by kind, module or server."""
-    hosts = {h.id: h.name for h in db.scalars(select(Host).where(Host.status != "waiting"))}
+    hosts = {h.id: h.name for h in db.scalars(select(Host).where(Host.status != "waiting", own(c, Host.id)))}
     checked = {i.item_id: i for i in db.scalars(select(Integration))}
-    q = select(Item).order_by(Item.kind, Item.name)
+    q = select(Item).where(own(c, Item.host_id)).order_by(Item.kind, Item.name)
     q = q.where(Item.kind == kind) if kind else q
     q = q.where(Item.host_id == host_id) if host_id is not None else q
     out = []
@@ -864,7 +873,7 @@ def inventory(c: Reader, db: Db, kind: str = "", module: str = "", host_id: int 
 
 @router.get("/integrations")
 def integrations(c: Reader, db: Db, module: str = "") -> list[dict[str, Any]]:
-    return [x for x in connections(db) if not module or module in x["modules"]]
+    return [x for x in connections(db, c) if not module or module in x["modules"]]
 
 
 class NewIntegration(BaseModel):

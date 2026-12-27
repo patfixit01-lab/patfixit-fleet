@@ -1,6 +1,6 @@
 # Engineering review, 26 December 2026
 
-**Done since then:** F1, F2, F3, F6, F7, F10, F13 to F16 and F20. The rest is open.
+**Done since then:** F1, F2, F3, F6, F7, F10, F13 to F16 and F20. F4 has its first layer, the second one (row-level security) is open. The rest is open.
 
 A review of the code, not of the documents. Nothing in the application was changed. Reviewed: `feat/discovery` (`ff38799`, version 0.5, pull request 19), `feat/windows-servers` (`662a11d`, pull request 18) and `main` (`64bd5c5`).
 

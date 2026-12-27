@@ -19,8 +19,24 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from . import audit
-from .auth import ROLES, Admin, Db, FreshAdmin, Reader, check_limit, client_ip, count_attempt, now, problem
+from .auth import (
+    ROLES,
+    Admin,
+    Caller,
+    Db,
+    FreshAdmin,
+    Reader,
+    check_limit,
+    client_ip,
+    count_attempt,
+    fresh_admin,
+    now,
+    own,
+    own_host,
+    problem,
+)
 from .config import get_settings
+from .customers import named
 from .models import Host, JoinCode, Metric, Setting
 from .poller import OFFLINE_AFTER, key_context, look_again, try_now
 from .reports import AGENT_VERSION, clean
@@ -258,8 +274,8 @@ def show(h: Host, admin: bool, details: bool = False) -> dict[str, Any]:
     return data
 
 
-def overview_numbers(db: Session) -> dict[str, Any]:
-    shown = [show(h, False) for h in db.scalars(select(Host).where(Host.status != "waiting"))]
+def overview_numbers(db: Session, c: Caller) -> dict[str, Any]:
+    shown = [show(h, False) for h in db.scalars(select(Host).where(Host.status != "waiting", own(c, Host.id)))]
     counted = [h for h in shown if h["docker"] == "ok" and h["online"]]
     return {
         "total": len(shown), "online": sum(h["online"] for h in shown),
@@ -273,7 +289,7 @@ def overview_numbers(db: Session) -> dict[str, Any]:
 @router.get("/hosts")
 def hosts(c: Reader, db: Db) -> list[dict[str, Any]]:
     admin = c.role == "admin"
-    q = select(Host).order_by((Host.status == "waiting").desc(), Host.name)
+    q = select(Host).where(own(c, Host.id)).order_by((Host.status == "waiting").desc(), Host.name)
     return [show(h, admin) for h in db.scalars(q if admin else q.where(Host.status != "waiting"))]
 
 
@@ -281,7 +297,7 @@ def hosts(c: Reader, db: Db) -> list[dict[str, Any]]:
 def running(c: Reader, db: Db) -> list[dict[str, Any]]:
     """Every container and every app outside Docker, on all servers. From the last report of each server."""
     found: list[dict[str, Any]] = []
-    for h in db.scalars(select(Host).where(Host.status == "active").order_by(Host.name, Host.id)):
+    for h in db.scalars(select(Host).where(Host.status == "active", own(c, Host.id)).order_by(Host.name, Host.id)):
         of = {"host_id": h.id, "host": h.name, "address": h.address, "customer": h.customer, "control": h.control,
               "online": is_online(h), "agent": agent_of(h), "platform": platform_of(h)}
         known = h.containers or {}
@@ -297,7 +313,7 @@ def running(c: Reader, db: Db) -> list[dict[str, Any]]:
 def refresh(host_id: int, c: Reader, db: Db) -> None:
     if ROLES.index(c.role) < ROLES.index("operator"):
         raise problem(403, "not_allowed", "This needs the role operator.")
-    h = _host(db, host_id)
+    h = own_host(db, c, host_id)
     if h.status != "active":
         raise problem(409, "not_active", "Fleet doesn't talk to this server.")
     look_again.add(h.id)
@@ -313,9 +329,7 @@ def _host(db: Session, host_id: int) -> Host:
 
 @router.get("/hosts/{host_id}")
 def host(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
-    h = _host(db, host_id)
-    if h.status == "waiting" and c.role != "admin":
-        raise problem(404, "not_found", "This server doesn't exist.")
+    h = own_host(db, c, host_id)
     day = now() - timedelta(hours=24)
     rows = db.scalars(select(Metric).where(Metric.host_id == h.id, Metric.at > day).order_by(Metric.at))
     history = [[int(m.at.timestamp()), m.cpu, m.memory, m.disk, m.temperature] for m in rows]
@@ -340,8 +354,11 @@ def change(host_id: int, body: HostChange, s: Admin, request: Request, db: Db) -
     h = _host(db, host_id)
     before = f"{h.name} [{h.customer}]"
     h.name = (clean(body.name) or h.name) if body.name is not None else h.name
-    h.customer = clean(body.customer) if body.customer is not None else h.customer
-    audit.write(db, s.user.username, client_ip(request), "host.change", f"{before} -> {h.name} [{h.customer}]")
+    customer = h.customer if body.customer is None else clean(body.customer)
+    if customer != h.customer:
+        fresh_admin(s)  # this decides who sees the server
+        h.customer_id = named(db, customer)
+    audit.write(db, s.user.username, client_ip(request), "host.change", f"{before} -> {h.name} [{customer}]")
     db.commit()
 
 

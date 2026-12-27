@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import __version__, alerts, console, discovery, operations, poller, servers, tokens
+from . import __version__, alerts, console, customers, discovery, operations, poller, servers, tokens
 from .api import router
 from .config import get_settings
 from .db import get_engine
@@ -119,6 +119,7 @@ def readyz() -> JSONResponse:
 
 app.include_router(router)
 app.include_router(servers.router)
+app.include_router(customers.router)
 app.include_router(operations.router)
 app.include_router(console.router)
 app.include_router(discovery.router)
