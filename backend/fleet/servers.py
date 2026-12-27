@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from . import audit
 from .auth import ROLES, Admin, Db, FreshAdmin, Reader, check_limit, client_ip, count_attempt, now, problem
 from .config import get_settings
-from .models import Host, JoinCode, Metric
+from .models import Host, JoinCode, Metric, Setting
 from .poller import OFFLINE_AFTER, key_context, look_again, try_now
 from .reports import AGENT_VERSION, clean
 from .security import digest, encrypt, new_code, normalize_code
@@ -319,7 +319,9 @@ def host(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
     day = now() - timedelta(hours=24)
     rows = db.scalars(select(Metric).where(Metric.host_id == h.id, Metric.at > day).order_by(Metric.at))
     history = [[int(m.at.timestamp()), m.cpu, m.memory, m.disk, m.temperature] for m in rows]
-    return show(h, c.role == "admin", details=True) | {"history": history}
+    termix = db.get(Setting, "termix")
+    return show(h, c.role == "admin", details=True) | {
+        "history": history, "ssh": {"termix": termix.value if termix else "", "port": h.port}}
 
 
 @router.post("/hosts/{host_id}/approve", status_code=204)

@@ -1,5 +1,7 @@
 # Engineering review, 26 December 2026
 
+**Done since then:** F1, F2, F3, F6, F7, F10, F13 to F16 and F20. The rest is open.
+
 A review of the code, not of the documents. Nothing in the application was changed. Reviewed: `feat/discovery` (`ff38799`, version 0.5, pull request 19), `feat/windows-servers` (`662a11d`, pull request 18) and `main` (`64bd5c5`).
 
 **Labels:** CONFIRMED = seen in the code or reproduced. LIKELY = follows from the code, not reproduced. IDEA = opinion. **Test results:** PASS, FAIL, BLOCKED (could not run here), NOT TESTED.

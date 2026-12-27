@@ -3,6 +3,7 @@ import { api, type Container, type Host, type HostDetails, type Me } from "./api
 import { adminApi } from "./fresh";
 import { Apps, ContainerButtons, ControlArea, FailedServices, Services } from "./control";
 import { byCustomer } from "./several";
+import { SshButton } from "./ssh";
 import { ago, duration, Field, Form, message, Notice, size, useLoad, when } from "./ui";
 
 const level = (percent: number, warn = 85, bad = 95) => (percent >= bad ? "bad" : percent >= warn ? "warn" : "");
@@ -108,7 +109,7 @@ function WaitingHosts({ hosts, reload }: { hosts: Host[]; reload: () => Promise<
   );
 }
 
-function Copy({ text }: { text: string }) {
+export function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return <button onClick={async () => { try { await navigator.clipboard.writeText(text); setDone(true); } catch { setDone(false); } }}>
     {done ? "Copied" : "Copy"}</button>;
@@ -190,7 +191,8 @@ function Details({ id, admin, operator }: { id: number; admin: boolean; operator
     <>
       <a href="#servers">All servers</a>
       <div className="row head"><h1>{h.name}</h1><State host={h} />
-        {operator && h.status === "active" && <button disabled={looking} onClick={look}>{looking ? "Looking" : "Look now"}</button>}</div>
+        {operator && h.status === "active" && <button disabled={looking} onClick={look}>{looking ? "Looking" : "Look now"}</button>}
+        <SshButton host={h} admin={admin} /></div>
       <Notice>{error || bad}</Notice>
       <ControlArea host={h}>
         {h.problems.length > 0 && <ul className="log">{h.problems.map((p) =>

@@ -1,6 +1,6 @@
 # API and database
 
-> This is the design from before it was built. What works today is in [API.md](API.md).
+> This is the design from before it was built. What works today is in [API.md](../API.md).
 
 REST with JSON under `/api/v1`, described by OpenAPI. Client code for the web and native app is generated from that description.
 

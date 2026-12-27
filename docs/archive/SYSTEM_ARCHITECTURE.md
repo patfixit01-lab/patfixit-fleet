@@ -1,6 +1,6 @@
 # PatFixIt Fleet: architecture
 
-Status: **Built up to version 0.3: app, database, login, installer, live view, control, alerts and API tokens. The rest is planned.** [DECISIONS.md](DECISIONS.md) wins where this document differs: the standard address is port 7777 without a proxy (7), and Fleet collects live metrics itself (10).
+Status: **Built up to version 0.3: app, database, login, installer, live view, control, alerts and API tokens. The rest is planned.** [DECISIONS.md](../DECISIONS.md) wins where this document differs: the standard address is port 7777 without a proxy (7), and Fleet collects live metrics itself (10).
 
 | Document | Content |
 |---|---|
@@ -8,11 +8,11 @@ Status: **Built up to version 0.3: app, database, login, installer, live view, c
 | [FRAMEWORK-EVALUATION.md](FRAMEWORK-EVALUATION.md) | Existing products, the technology stack, and the app integrations |
 | [SECURITY_PLAN.md](SECURITY_PLAN.md) | Threats, login, credentials, approvals, audit |
 | [INTEGRATION_MATRIX.md](INTEGRATION_MATRIX.md) | What is connected, how, and what is only planned |
-| [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) | What works today, and how it was tested |
+| [DEVELOPMENT_STATUS.md](../DEVELOPMENT_STATUS.md) | What works today, and how it was tested |
 | [API-DESIGN.md](API-DESIGN.md) | API, live events, database |
 | [MOBILE-APPLICATION.md](MOBILE-APPLICATION.md) | Phone: web app first, native app later |
 | [VOICE-COMMANDS.md](VOICE-COMMANDS.md) | Dictation that can't run anything |
-| [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) | Phases, size, risks, decisions |
+| [IMPLEMENTATION_ROADMAP.md](../IMPLEMENTATION_ROADMAP.md) | Phases, size, risks, decisions |
 | [BUILD-PROMPT.md](BUILD-PROMPT.md) | Prompt for building Fleet with an AI assistant, one approved phase at a time |
 
 ## The proposal in short

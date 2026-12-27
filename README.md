@@ -12,6 +12,7 @@ One command center for all your self-hosted servers, in the browser on a compute
 |---|---|
 | **See** | CPU, memory, disk, temperature, network, services and containers of all servers, live, with a 24-hour chart and a list of what needs a look |
 | **Every app on one page** | All containers of all servers, and apps outside Docker that listen on the network. Found by themselves, with buttons to open, start, stop, restart and read logs |
+| **SSH button** | Opens your own [Termix](https://github.com/Termix-SSH/Termix) for a full shell, and gives you the `ssh` command to copy. Termix has its own login and keys. Set its address under Settings |
 | **Command line** | `docker ps`, `docker restart NAME`, `systemctl status NAME`, `journalctl -u NAME`, `df -h` and more, on one or many servers. A [fixed list](docs/SECURITY-AND-OPERATIONS.md#the-command-line), not a shell |
 | **Discovery** | What is new, changed or gone on all servers, other devices in the network, and an [Integrations Center](docs/DISCOVERY.md) where you approve health checks |
 | **Windows** | State, services, containers, restart. Tested on Windows Server 2022 and 2025. Server 2019, Windows 10 and 11 should work, but were not tested. [Differences](docs/WINDOWS.md) |
@@ -271,7 +272,7 @@ cd ../web && npm ci && npm run build
 
 The tests empty that database. `deploy/test-install.sh` tests the installer on a throwaway machine.
 
-Documents: [architecture](docs/SYSTEM_ARCHITECTURE.md), [decisions](docs/DECISIONS.md), [roadmap](docs/IMPLEMENTATION_ROADMAP.md), [security design](docs/SECURITY_PLAN.md), [API](docs/API-DESIGN.md), [PAT-OS migration](docs/PAT-OS-MIGRATION.md), [master prompt](docs/BUILD-PROMPT.md).
+Documents: [security and operations](docs/SECURITY-AND-OPERATIONS.md), [API](docs/API.md), [decisions](docs/DECISIONS.md), [what is tested](docs/DEVELOPMENT_STATUS.md), [review and next steps](docs/ENGINEERING-REVIEW.md), [roadmap](docs/IMPLEMENTATION_ROADMAP.md), [old plans](docs/archive/README.md).
 
 | Repository | Role |
 |---|---|

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: SSH button, clean-up
+
+### Added
+- An SSH button on each server. It opens your [Termix](https://github.com/Termix-SSH/Termix), and gives you the `ssh` command to copy. Set the address of Termix under Settings.
+
+### Changed
+- Old plans moved to `docs/archive`, because parts of them don't match the code any more.
+
+### Not tested
+- A real Termix. Fleet only opens its address.
+
 ## Unreleased: nightly backups
 
 ### Added
