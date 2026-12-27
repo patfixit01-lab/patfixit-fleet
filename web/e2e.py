@@ -138,7 +138,7 @@ def several_apps(page):
     no_sideways_scroll(page, "23-install")
     install = page.get_by_role("button", name=re.compile("Install 2 apps"))
     install.click()
-    code = page.get_by_label("New code from your authenticator app")
+    code = page.locator("form:has(.catalog)").get_by_label("New code from your authenticator app")
     for later in (0, 30):
         page.wait_for_timeout(1500)
         if code.count():

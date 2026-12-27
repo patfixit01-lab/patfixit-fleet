@@ -157,7 +157,7 @@ def share(name, on):
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             if not f.read().startswith(MARK):
-                raise Refused("This app has settings of your own in docker-compose.override.yml. Change its ports there.")
+                raise Refused("This app has settings of your own in docker-compose.override.yml. Change it there.")
     if on:
         if name in DATABASES:
             raise Refused("Databases stay on this server only.")
