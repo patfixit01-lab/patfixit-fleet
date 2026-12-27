@@ -5,7 +5,7 @@ import { Alerts } from "./alerts";
 import { HostGrid } from "./servers";
 import { QuickActions } from "./several";
 import { Tokens } from "./tokens";
-import { Field, Form, message, Notice, useLoad, when } from "./ui";
+import { ago, Field, Form, message, Notice, useLoad, when } from "./ui";
 
 const ROLE_HELP: Record<Role, string> = { viewer: "can look", operator: "can also run everyday actions", admin: "can do everything" };
 
@@ -41,6 +41,10 @@ export function OverviewPage({ me }: { me: Me }) {
             tone={s.problems ? "bad" : ""} />
         </div>
       )}
+      {data?.backup?.problem && <Notice>{`Fleet's own backup: ${data.backup.problem}`}</Notice>}
+      {data?.backup && !data.backup.problem && <p><small>{!data.backup.on
+        ? <>Fleet makes no backups by itself yet. On its server: <code>sudo ./install.sh schedule on</code></>
+        : `Fleet's last backup: ${data.backup.good_at ? ago(data.backup.good_at) : ""}, tested, ${data.backup.copied ? "with a copy on another machine" : "on this server only"}`}</small></p>}
       <QuickActions hosts={connected} admin={me.role === "admin"} />
       {troubled.length > 0 && (
         <>

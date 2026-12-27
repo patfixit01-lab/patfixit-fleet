@@ -23,7 +23,8 @@ def sent(admin, monkeypatch):
 
 
 def test_only_admins_see_the_backup(admin, add_user, db):
-    assert admin.call("GET", "/overview").json()["backup"] == {"on": False, "problem": None, "good_at": None, "copied": False}
+    off = admin.call("GET", "/overview").json()["backup"]
+    assert off == {"on": False, "problem": None, "good_at": None, "copied": False}
     result(db)
     seen = admin.call("GET", "/overview").json()["backup"]
     assert (seen["on"], seen["problem"], seen["copied"]) == (True, None, True) and seen["good_at"]
@@ -31,7 +32,7 @@ def test_only_admins_see_the_backup(admin, add_user, db):
 
 
 @pytest.mark.parametrize(("state", "said"), [({"hours": 49}, None), ({"hours": 51}, "2 days"),
-                                             ({"ok": False, "text": "The copy to nas failed"}, "The copy to nas failed")])
+                                             ({"ok": False, "text": "The copy to nas failed"}, "copy to nas")])
 def test_a_late_or_failed_backup_is_a_problem(admin, db, state, said):
     result(db, **state)
     problem = admin.call("GET", "/overview").json()["backup"]["problem"]

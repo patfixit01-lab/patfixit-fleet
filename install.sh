@@ -316,6 +316,8 @@ cmd_install() {
     fi
     start_app
     [[ $data == false ]] || finish
+    [[ -z $RESTORE ]] || note_restored
+    ! scheduled || put_job
     say "Fleet answers on https://$ADDRESS:$PORT"
     show_setup_code || true  # there is an admin already
     printf '\n  Open:        https://%s:%s\n  Certificate: %s (trust it on your devices, see the README)\n' "$ADDRESS" "$PORT" "$DIR/ca.crt"
@@ -327,6 +329,10 @@ cmd_status() {
     say "Address:     https://$ADDRESS:$PORT"
     say "Certificate: until $(openssl x509 -in "$SECRETS/tls.crt" -noout -enddate | cut -d= -f2)"
     say "Last backup: $(find "$BACKUPS" -name '*.dump' -printf '%f\n' | sort | tail -1 | grep . || echo none)"
+    if scheduled; then
+        say "Schedule:    each night, next $(systemctl show -p NextElapseUSecRealtime --value patfixit-fleet-backup.timer)"
+        say "Last result: $(compose exec -T db psql -U fleet -d fleet -qAtc "SELECT CASE WHEN value->>'ok' = 'true' THEN 'good, copy elsewhere: ' || (value->>'copied') ELSE 'FAILED: ' || (value->>'text') END FROM settings WHERE key = 'backup'" </dev/null 2>> "$LOG" | grep . || echo unknown)"
+    else say "Schedule:    none. Switch it on: sudo ./install.sh schedule on"; fi
     fleet check-audit
     curl -fsS --max-time 10 --cacert "$DIR/ca.crt" "https://$ADDRESS:$PORT/healthz" >/dev/null || die "Fleet doesn't answer on its address"
 }
@@ -347,6 +353,78 @@ cmd_backup() {
     say "Copy it to another machine. Keep $SECRETS/master_key somewhere else: without it, one-time codes can't be read."
 }
 
+TARGET_FORM='^[a-z_][a-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?$'
+UNITS=/etc/systemd/system/patfixit-fleet-backup
+
+put_job() {  # the job belongs to root, because the folder of this script can belong to someone else
+    install -d -m 700 "$DIR/backup"; install -m 700 "$SRC/deploy/backup.sh" "$DIR/backup/run"
+    printf '%s\n' '[Unit]' 'Description=Backup of PatFixIt Fleet' 'After=docker.service network-online.target' 'Wants=network-online.target' \
+        '[Service]' 'Type=oneshot' "Environment=FLEET_DIR=$DIR" "ExecStart=$DIR/backup/run" 'Nice=10' > "$UNITS.service"
+    printf '%s\n' '[Unit]' 'Description=Backup of PatFixIt Fleet, each night' '[Timer]' 'OnCalendar=*-*-* 03:10:00' \
+        'RandomizedDelaySec=20min' 'Persistent=true' '[Install]' 'WantedBy=timers.target' > "$UNITS.timer"
+    chmod 644 "$UNITS.service" "$UNITS.timer"; systemctl daemon-reload
+}
+scheduled() { [[ -e $UNITS.timer ]]; }
+drop_job() {
+    scheduled || return 0
+    systemctl disable --now patfixit-fleet-backup.timer >> "$LOG" 2>&1 || true
+    rm -f -- /etc/systemd/system/patfixit-fleet-backup.timer /etc/systemd/system/patfixit-fleet-backup.service
+    systemctl daemon-reload 2>> "$LOG" || true
+}
+forget() {  # without a schedule, nothing can be late
+    compose exec -T db psql -U fleet -d fleet -qc "DELETE FROM settings WHERE key = 'backup'" >> "$LOG" 2>&1 </dev/null || true
+}
+# A restored database brings the state of its own time along. The current state was backed up just before.
+note_restored() {
+    local do="DELETE FROM settings WHERE key = 'backup'"
+    ! scheduled || do="INSERT INTO settings (key, value) VALUES ('backup', jsonb_build_object('ok', true, 'text', '', 'copied', false, 'at', now(), 'good_at', now())) ON CONFLICT (key) DO UPDATE SET value = excluded.value"
+    compose exec -T db psql -U fleet -d fleet -v ON_ERROR_STOP=1 -qc "$do" >> "$LOG" 2>&1 </dev/null || say "Warning: Fleet doesn't know the state of its backup until the next one."
+}
+
+cmd_schedule() {
+    need_install
+    have systemctl || die "The schedule needs systemd"
+    case ${1:-} in
+        on) local before=false; ! scheduled || before=true
+            running db || die "Fleet's database is not running. Start it: sudo ./install.sh install"
+            if [[ -s $DIR/backup/target ]]; then say "Each night: a backup, a restore test, and a copy to $(< "$DIR/backup/target")."
+            else say "Each night: a backup and a restore test, on this server only. For a copy elsewhere, first: sudo ./install.sh backup-target USER@MACHINE"; fi
+            ask "Switch it on and make the first one now?"
+            put_job
+            flock -u 9  # the job takes this lock itself
+            if ! FLEET_DIR=$DIR "$DIR/backup/run"; then
+                [[ $before == true ]] || { drop_job; forget; }
+                die "The first backup did not work, so nothing was switched on. See $LOG"
+            fi
+            systemctl enable --now patfixit-fleet-backup.timer >> "$LOG" 2>&1 || die "The timer can't be started. See $LOG"
+            say "On. The last 14 stay in $BACKUPS. Fleet sends an alert when one fails or is late."
+            say "Keep $SECRETS/master_key somewhere else. It is not in the backup, and a restored Fleet needs it." ;;
+        off) ask "Stop the nightly backups? The ones you have stay."
+            drop_job; forget
+            say "Off. Nothing makes backups now, except updates." ;;
+        *) echo "Usage: sudo ./install.sh schedule on|off" >&2; exit 2 ;;
+    esac
+}
+
+cmd_backup_target() {
+    local t=${1:-} host port=22 new conf=$DIR/backup
+    [[ $t =~ $TARGET_FORM ]] || { echo "Usage: sudo ./install.sh backup-target USER@MACHINE[:PORT]" >&2; exit 2; }
+    need_install
+    host=${t#*@}; if [[ $host == *:* ]]; then port=${host##*:}; host=${host%:*}; fi
+    new=$(ssh-keyscan -T 10 -t ed25519 -p "$port" -- "$host" 2>> "$LOG" | grep -v '^#') || die "$host doesn't answer over SSH on port $port, or has no Ed25519 key"
+    say "$host has this SSH key: $(ssh-keygen -lf - <<< "$new" | awk '{print $2}')"
+    say "Compare it there: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
+    ask "Is it the same?"
+    install -d -m 700 "$conf"
+    [[ -s $conf/key ]] || ssh-keygen -q -t ed25519 -N '' -C patfixit-fleet-backup -f "$conf/key"
+    printf '%s\n' "$new" > "$conf/known_hosts"; printf '%s\n' "$t" > "$conf/target"
+    printf '\nOn %s, as %s, add this one line to ~/.ssh/authorized_keys:\n\n' "$host" "${t%%@*}"
+    # shellcheck disable=SC2016  # it has to arrive as it is
+    printf '  restrict,command="umask 077; mkdir -p fleet-backups && cd fleet-backups && f=fleet-$(date +%%Y%%m%%d-%%H%%M%%S)-$$.tar && cat > $f.part && mv $f.part $f && sha256sum < $f" %s\n\n' "$(< "$conf/key.pub")"
+    say "With it, Fleet can only add a file there. It can't read, change or delete one."
+    say "Then: sudo ./install.sh schedule on"
+}
+
 cmd_restore() {
     local f=${1:-}; [[ -n $f ]] || { echo "Usage: sudo ./install.sh restore FILE" >&2; exit 2; }
     need_install
@@ -360,6 +438,7 @@ cmd_restore() {
     begin; stop_app
     run "Using the backup" use_db fleet_restore fleet_before
     start_app; finish
+    note_restored
     say "Restored $(basename "$f")"
 }
 
@@ -370,13 +449,13 @@ cmd_uninstall() {
         local a=""; read -rp "Type 'delete my data' to go on: " a || true
         [[ $a == "delete my data" ]] || { say "Stopped. Nothing was deleted."; exit 3; }
         run "Removing Fleet and its data" compose down --volumes --remove-orphans
-        rm -rf -- "${DIR:?}/secrets" "${DIR:?}/backups" "${DIR:?}/previous" "$DIR/ca.crt" "$ENV_FILE"; rmdir "$DIR" 2>/dev/null || true
+        drop_job; rm -rf -- "${DIR:?}/backup" "${DIR:?}/secrets" "${DIR:?}/backups" "${DIR:?}/previous" "$DIR/ca.crt" "$ENV_FILE"; rmdir "$DIR" 2>/dev/null || true
         say "Fleet and its data are gone. Docker itself was not touched."
     else
         ask "Stop and remove Fleet? Its data stays."
-        run "Removing Fleet" compose down --remove-orphans
+        drop_job; run "Removing Fleet" compose down --remove-orphans
         say "Fleet is removed. Its data stays in $DIR and in the Docker volume patfixit-fleet_db."
-        say "To start it again: sudo ./install.sh install"
+        say "To start it again: sudo ./install.sh install. Nightly backups have to be switched on again."
     fi
 }
 
@@ -398,6 +477,8 @@ PatFixIt Fleet
   sudo ./install.sh reset-user NAME      new password when someone is locked out
   sudo ./install.sh backup               back up the database now
   sudo ./install.sh restore FILE         put a backup back
+  sudo ./install.sh schedule on|off      a tested backup each night
+  sudo ./install.sh backup-target USER@MACHINE[:PORT]   where a copy of each nightly backup goes, over SSH
   sudo ./install.sh uninstall            remove Fleet, keep its data
 
 Options:
@@ -423,7 +504,7 @@ main() {
         esac
         shift
     done
-    case $cmd in ""|help) usage; exit 0 ;; install|update|status|logs|setup-code|reset-user|backup|restore|uninstall) ;; *) echo "Unknown command: $cmd" >&2; usage >&2; exit 2 ;; esac
+    case $cmd in ""|help) usage; exit 0 ;; install|update|status|logs|setup-code|reset-user|backup|restore|schedule|backup-target|uninstall) ;; *) echo "Unknown command: $cmd" >&2; usage >&2; exit 2 ;; esac
     [[ $EUID -eq 0 ]] || { echo "Run this with sudo." >&2; exit 1; }
     [[ $DIR == /* && $DIR != / && $DIR != *[[:space:]]* ]] || { echo "FLEET_DIR must be a full path without spaces" >&2; exit 2; }
     touch "$LOG"; chmod 600 "$LOG"
@@ -436,6 +517,8 @@ main() {
         reset-user) cmd_reset_user "${args[0]:-}" ;;
         backup) cmd_backup ;;
         restore) cmd_restore "${args[0]:-}" ;;
+        schedule) cmd_schedule "${args[0]:-}" ;;
+        backup-target) cmd_backup_target "${args[0]:-}" ;;
         uninstall) cmd_uninstall ;;
     esac
 }
