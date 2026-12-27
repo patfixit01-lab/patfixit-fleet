@@ -81,7 +81,7 @@ def test_docker_that_stops_answering_halfway_is_not_an_empty_docker(tmp_path):
 def test_out_of_memory_is_a_problem(admin, join, db, code, oom, said):  # noqa: F811
     join()
     h = db.get(Host, 1)
-    h.status, h.seen_at, h.system = "active", now(), {"disks": [], "agent": 3}
+    h.status, h.seen_at, h.system = "active", now(), {"disks": [], "agent": 4}
     h.containers = {"docker": "ok", "containers": [{"name": "db", "image": "x", "state": "exited", "health": "",
                                                     "exit_code": code, "oom": oom}]}
     db.commit()
@@ -167,4 +167,4 @@ def test_one_key_that_cannot_be_read_does_not_stop_the_others(admin, join, db): 
 def test_programs_still_run_here():
     for word in ("host", "containers"):
         r = subprocess.run([sys.executable, str(AGENT / "collect.py"), word], capture_output=True, check=True)
-        assert json.loads(r.stdout)["v"] == 3
+        assert json.loads(r.stdout)["v"] == 4

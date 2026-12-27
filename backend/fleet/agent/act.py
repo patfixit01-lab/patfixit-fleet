@@ -25,6 +25,21 @@ NAMES = {
     "app": re.compile(r"[a-z0-9][a-z0-9-]{0,39}"),
     "service": re.compile(r"[A-Za-z0-9][A-Za-z0-9@:_.-]{0,99}\.service"),
 }
+# System updates with the package manager of this server. Settings that someone changed stay as they are.
+UPGRADE = """if [ -d /etc/pve ]; then echo "This is a Proxmox host. Update it on its own page."; exit 1
+elif command -v apt-get >/dev/null; then
+    apt-get update && apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade
+elif command -v dnf >/dev/null; then dnf -y upgrade
+elif command -v zypper >/dev/null; then zypper --non-interactive update
+else echo "Fleet doesn't know the package manager of this server."; exit 1; fi"""
+UPGRADABLE = """if command -v apt-get >/dev/null; then
+    apt-get update -qq || exit 1
+    list=$(apt list --upgradable 2>/dev/null | grep /)
+elif command -v dnf >/dev/null; then list=$(dnf -q check-update); [ $? -eq 1 ] && exit 1
+elif command -v zypper >/dev/null; then list=$(zypper --non-interactive -q list-updates | grep "^v")
+else echo "Fleet doesn't know the package manager of this server."; exit 1; fi
+[ -n "$list" ] || { echo "Everything is up to date."; exit 0; }
+echo "$list"; exit 10"""
 # name: (kind of target, command, seconds). {} is the checked target, ENGINE is patfixit.sh.
 ACTIONS = {
     "container.start": ("container", ["docker", "start", "{}"], 120),
@@ -36,9 +51,14 @@ ACTIONS = {
     "app.deploy": ("app", [ENGINE, "deploy", "{}"], 3600),
     "app.update": ("app", [ENGINE, "update", "{}"], 3600),
     "app.remove": ("app", [ENGINE, "remove", "{}"], 600),
+    "app.share": ("app", [LIB + "/act", "share", "{}"], 300),
+    "app.unshare": ("app", [LIB + "/act", "unshare", "{}"], 300),
     "apps.check": ("", [ENGINE, "update", "--check"], 1800),
     "apps.update": ("", [ENGINE, "update"], 3 * 3600),
     "apps.backup": ("", [ENGINE, "backup"], 3 * 3600),
+    "apps.verify": ("", [ENGINE, "verify-backup"], 3600),
+    "system.check": ("", ["/bin/sh", "-c", UPGRADABLE], 600),
+    "system.update": ("", ["/bin/sh", "-c", UPGRADE], 2 * 3600),
     "host.diagnose": ("", [ENGINE, "diagnose"], 600),
     "host.cleanup": ("", [ENGINE, "cleanup"], 1800),
     "host.reboot": ("", ["systemctl", "reboot"], 60),
@@ -71,6 +91,11 @@ VIEWS = {
 NEEDED = re.compile(r"(sshd?|docker|containerd|dbus|dbus-broker|networking|NetworkManager|netplan.*|systemd-.*|user@.*|"
                     r"user-runtime-dir@.*|getty@.*|polkit|tailscaled|zerotier-one|wg-quick@.*|openvpn.*|ufw|nftables|"
                     r"firewalld|pve.*|corosync|wpa_supplicant(@.*)?|iwd|cloudflared|netbird)\.service")
+
+
+# Their passwords are the only lock, so they stay on this server.
+DATABASES = ("postgres", "mariadb", "redis", "mongodb")
+MARK = "# Written by PatFixIt Fleet: this app may be opened from the network."
 
 
 class Refused(Exception):
@@ -120,6 +145,39 @@ def deployed():
     except OSError:
         pass
     return ports
+
+
+def share(name, on):
+    """Lets the network reach an app that listens on this server only, or takes that back. PatFixIt leaves this file
+    alone, so the choice survives updates. The data of the app isn't touched."""
+    env, port = engine_env(), deployed().get(name)
+    folder_ = os.path.join(env["PATFIXIT_HOME"], "data", name)
+    path = folder_ + "/docker-compose.override.yml"
+    compose = ["docker", "compose"] if output(["docker", "compose", "version"]) is not None else ["docker-compose"]
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            if not f.read().startswith(MARK):
+                raise Refused("This app has settings of your own in docker-compose.override.yml. Change its ports there.")
+    if on:
+        if name in DATABASES:
+            raise Refused("Databases stay on this server only.")
+        with open(folder_ + "/docker-compose.yml", encoding="utf-8") as f:
+            found = re.search(r"^  " + re.escape(name) + r":\n(?:    .*\n)*?    ports:\n((?:      - .*\n)+)",
+                              f.read(), re.M)
+        here = f'"127.0.0.1:{port}:'
+        if not found or here not in found.group(1):
+            raise Refused("This app doesn't listen on this server only.")
+        ports = found.group(1).replace(here, f'"0.0.0.0:{port}:')
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"{MARK}\nservices:\n  {name}:\n    ports: !override\n{ports}")
+        if output(compose + ["--project-directory", folder_, "config", "-q"], dict(ENV)) is None:
+            os.remove(path)
+            raise Refused("Docker Compose on this server is too old for this. Nothing was changed.")
+    elif os.path.exists(path):
+        os.remove(path)
+    else:
+        raise Refused("Fleet didn't open this app to the network.")
+    return subprocess.run(compose + ["up", "-d"], stdin=subprocess.DEVNULL, env=ENV, cwd=folder_).returncode
 
 
 def container(name):
@@ -337,7 +395,20 @@ def apps():
             "apps": [dict(a, deployed=a["name"] in ports, port=ports.get(a["name"])) for a in listed]}
 
 
+def by_name(what, name):
+    """'act share APP', started by this program itself. Over SSH, sudo allows it without any word only."""
+    try:
+        if what not in ("share", "unshare") or not NAMES["app"].fullmatch(name) or name not in deployed():
+            raise Refused("PatFixIt did not deploy this app here.")
+        return share(name, what == "share")
+    except (Refused, OSError) as e:
+        print(e)
+        return 1
+
+
 def main():
+    if len(sys.argv) == 3:
+        sys.exit(by_name(*sys.argv[1:]))
     raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
     try:
         if len(raw) > MAX_REQUEST:

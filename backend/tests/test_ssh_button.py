@@ -7,7 +7,7 @@ from .test_servers import join  # noqa: F401  (a fixture)
 def test_everyone_gets_the_button_and_only_admins_set_it(admin, add_user, join):  # noqa: F811
     join()
     admin.call("POST", "/hosts/1/approve")
-    assert admin.call("GET", "/hosts/1").json()["ssh"] == {"termix": "", "port": 22}
+    assert admin.call("GET", "/hosts/1").json()["ssh"] == {"termix": "", "port": 22, "desktop": ""}
     r = admin.call("PATCH", "/settings", {"termix": " https://termix.lan:8443/ "})
     assert r.json() == {"signup": True, "termix": "https://termix.lan:8443/"}
     anna = add_user("anna")

@@ -2,6 +2,7 @@
 Usage: sudo python3 deploy/test_apps.py list | APP
 """
 import hashlib
+import http.client as http_client
 import importlib.util
 import json
 import re
@@ -54,7 +55,7 @@ def http(address, port):
             return r.status, r.read(200_000).decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         return e.code, ""
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http_client.HTTPException) as e:  # a database answers with something else
         return 0, f"{type(e).__name__}: {e}"
 
 
@@ -70,6 +71,27 @@ def own_address():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.connect(("192.0.2.1", 9))
         return s.getsockname()[0]
+
+
+def share_and_back(name, lan, port, trouble):
+    """The buttons 'Open to the network' and 'Only on the server', with the real program that Fleet uses."""
+    act = ENGINE.parent / "act"
+    act.write_bytes((FLEET / "agent/act.py").read_bytes())
+    act.chmod(0o755)
+    (ENGINE.parent / "engine.json").write_text(json.dumps({"user": "runner", "home": str(HOME)}))
+    seen = []
+    for word, wanted in (("share", True), ("unshare", False), ("share", True)):
+        r = subprocess.run([str(act), word, name], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        until = time.time() + 120
+        while time.time() < until and (port_open(lan, port) != wanted or (wanted and not http(lan, port)[0])):
+            time.sleep(2)
+        seen.append(port_open(lan, port))
+        if r.returncode or seen[-1] != wanted:
+            trouble.append(f"{word}: exit {r.returncode}, open from the network: {seen[-1]}. {r.stdout[-500:]}")
+    r = engine("deploy", name)  # installing again must keep the choice
+    if r.returncode or not port_open(lan, port):
+        trouble.append(f"after installing again: exit {r.returncode}, open: {port_open(lan, port)}")
+    return seen
 
 
 def main(name):
@@ -99,7 +121,9 @@ def main(name):
             if code or port_open(where, port):
                 status = (where, code, body)
                 break
-        settled = all(c["state"] == "running" and c["health"] in ("", "healthy") for c in boxes.values())
+        # guacd looks at itself every 5 minutes only, so "starting" is fine for a helper
+        fine = {n: ("", "healthy") if n == main_box else ("", "healthy", "starting") for n in boxes}
+        settled = all(c["state"] == "running" and c["health"] in fine[n] for n, c in boxes.items())
         if settled and (not port or (status and status[1] < 500)):
             time.sleep(20)  # does it stay like that?
             boxes = {c["name"]: c for c in collect.docker()["containers"]}
@@ -115,10 +139,12 @@ def main(name):
         title = re.search(r"<title[^>]*>([^<]*)", status[2])
         result |= {"asked": status[0], "http": status[1], "title": title.group(1).strip() if title else ""}
     for n, c in boxes.items():
-        if c["state"] != "running" or c["restarts"] or c["health"] not in ("", "healthy"):
+        if c["state"] != "running" or c["restarts"] or c["health"] not in fine[n]:
             result["trouble"].append(f"{n} is {c['state']} {c['health']}, {c['restarts']} restarts")
     if port and (not status or status[1] >= 500):
         result["trouble"].append(f"port {port} doesn't answer well: {status[1] if status else 'nothing'}")
+    if port and f"127.0.0.1:{port}->" in result["ports"] and name not in catalog.DATABASES:
+        result["shared"] = share_and_back(name, lan, port, result["trouble"])
     if not product:
         result["trouble"].append("Fleet doesn't recognize it")
     print("RESULT " + json.dumps(result))

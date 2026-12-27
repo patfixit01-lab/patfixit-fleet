@@ -20,7 +20,8 @@ SECRET = "zebra"  # only in the things of customer B. No answer to a user of cus
 
 # Every route that a normal user can call. A new one fails the test below until someone has thought about customers.
 WITH_SERVER = {"/hosts/{host_id}", "/hosts/{host_id}/refresh", "/hosts/{host_id}/console", "/hosts/{host_id}/services",
-               "/hosts/{host_id}/operations", "/hosts/{host_id}/apps", "/hosts/{host_id}/containers/{name}/logs"}
+               "/hosts/{host_id}/operations", "/hosts/{host_id}/apps",
+               "/hosts/{host_id}/install", "/hosts/{host_id}/containers/{name}/logs"}
 LISTS = {"/overview", "/hosts", "/running", "/operations", "/discovery", "/discovery/changes", "/inventory",
          "/integrations"}
 OTHERS = {"/operations/{op_id}", "/discovery/changes/reviewed", "/discovery/scan", "/actions", "/console"}
@@ -68,6 +69,7 @@ def two(admin, join, db):  # noqa: F811
             neighbors=[{"ip": "192.168.7.9", "mac": "aa:bb:cc:00:00:99"}])
     admin.call("PATCH", "/hosts/1", {"customer": "Acme"})
     admin.call("PATCH", "/hosts/2", {"customer": f"Beta {SECRET}"})
+    admin.call("PATCH", "/discovery", {"onboarding": "ask"})
     discovery.scan()
     for n in (1, 2, 3):
         admin.call("POST", f"/hosts/{n}/operations", {"action": "apps.check"})
@@ -99,7 +101,8 @@ def test_filters_dont_open_a_side_door(admin, otto):
 
 
 def test_another_customers_server_does_not_exist(admin, otto, db):
-    body = {"/hosts/{host_id}/console": {"line": "uptime"}, "/hosts/{host_id}/operations": {"action": "apps.check"}}
+    body = {"/hosts/{host_id}/console": {"line": "uptime"}, "/hosts/{host_id}/operations": {"action": "apps.check"},
+            "/hosts/{host_id}/install": {"apps": ["ntfy"]}}
     tried = set()
     for r in api_routes():
         path = r.path.removeprefix("/api/v1")
@@ -113,6 +116,7 @@ def test_another_customers_server_does_not_exist(admin, otto, db):
     assert tried == WITH_SERVER
     theirs, own = (admin.call("GET", f"/operations?host_id={n}").json()[0]["id"] for n in (2, 1))
     assert otto.call("GET", f"/operations/{theirs}").status_code == 404
+    assert otto.call("DELETE", f"/operations/{theirs}").status_code == 404
     assert otto.call("GET", f"/operations/{own}").status_code == 200
 
 

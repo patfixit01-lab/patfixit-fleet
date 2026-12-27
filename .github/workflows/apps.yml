@@ -6,7 +6,7 @@ on:
     - cron: "41 5 * * 3" # most apps use :latest, so they can break without a change here
   workflow_dispatch:
   pull_request:
-    paths: [deploy/test_apps.py, .github/workflows/apps.yml, backend/fleet/servers.py, backend/fleet/catalog.py]
+    paths: [deploy/test_apps.py, .github/workflows/apps.yml, backend/fleet/servers.py, backend/fleet/catalog.py, "backend/fleet/agent/*.py"]
 
 permissions:
   contents: read
@@ -32,7 +32,8 @@ jobs:
       fail-fast: false
       matrix:
         app: ${{ fromJson(needs.list.outputs.apps) }}
-    runs-on: ubuntu-24.04
+        machine: [ubuntu-24.04, ubuntu-24.04-arm] # a normal server, and one like a Raspberry Pi 5
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
