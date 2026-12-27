@@ -36,7 +36,14 @@ def get_engine():
     text = (FLEET / "servers.py").read_text()
     commit, sha = (re.search(rf'^{n} = "(\w+)"', text, re.M).group(1) for n in ("ENGINE_COMMIT", "ENGINE_SHA"))
     url = f"https://raw.githubusercontent.com/patfixit01-lab/patfixit-homelab/{commit}/patfixit.sh"
-    data = urllib.request.urlopen(url, timeout=60).read()
+    for tries in range(5):  # GitHub is busy now and then. join.sh tries again, too
+        try:
+            data = urllib.request.urlopen(url, timeout=60).read()
+            break
+        except OSError:
+            if tries == 4:
+                raise
+            time.sleep(5)
     assert hashlib.sha256(data).hexdigest() == sha, "patfixit.sh is not the version that Fleet uses"
     ENGINE.parent.mkdir(parents=True, exist_ok=True)
     ENGINE.write_bytes(data)
