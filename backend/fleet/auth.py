@@ -2,14 +2,14 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request, Response
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, func, select, true
 from sqlalchemy.orm import Session
 
 from .db import get_db
-from .models import ApiToken, Attempt, LoginSession, User
+from .models import ApiToken, Attempt, Host, LoginSession, User
 from .security import digest, new_token
 
 COOKIE = "__Host-fleet"  # this prefix makes the browser insist on HTTPS and on this exact host
@@ -96,13 +96,37 @@ class Caller:
     role: str
     fresh: bool
     token: bool
+    customers: frozenset[int] | None = frozenset()  # None: all of them, and what belongs to no customer
+
+
+def customers_of(user: User) -> frozenset[int] | None:
+    if user.role == "admin" or user.all_customers:
+        return None
+    return frozenset(m.customer_id for m in user.memberships)
+
+
+def own(c: Caller, host_id: Any) -> ColumnElement[bool]:
+    """Every query for a user goes through this. Pass the column that holds the number of the server.
+    What has no server, like a device in the network, is only for people who see all customers."""
+    if c.customers is None:
+        return true()
+    mine: ColumnElement[bool] = host_id.in_(select(Host.id).where(Host.customer_id.in_(c.customers)))
+    return mine
+
+
+def own_host(db: Session, c: Caller, host_id: int) -> Host:
+    """Another customer's server gives the same answer as one that doesn't exist."""
+    h = db.scalar(select(Host).where(Host.id == host_id, own(c, Host.id)))
+    if h is None or (h.status == "waiting" and c.role != "admin"):
+        raise problem(404, "not_found", "This server doesn't exist.")
+    return h
 
 
 def caller(request: Request, db: Db) -> Caller:
     header = request.headers.get("authorization", "")
     if not header:
         s = full_session(request, db)
-        return Caller(s.user.username, s.user.role, s.fresh, False)
+        return Caller(s.user.username, s.user.role, s.fresh, False, customers_of(s.user))
     value = header.removeprefix("Bearer ").strip()
     t = None
     if value.startswith(TOKEN_PREFIX):
@@ -114,7 +138,7 @@ def caller(request: Request, db: Db) -> Caller:
     if t.used_at is None or at - t.used_at > timedelta(minutes=1):
         t.used_at = at
         db.commit()
-    return Caller(f"token {t.name}", "operator" if t.scope == "control" else "viewer", False, True)
+    return Caller(f"token {t.name}", "operator" if t.scope == "control" else "viewer", False, True, None)
 
 
 Reader = Annotated[Caller, Depends(caller)]

@@ -2,7 +2,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import BigInteger, ForeignKey, Index, LargeBinary, String, Text, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, ForeignKey, Index, LargeBinary, String, Text, UniqueConstraint, false, func, text
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -22,6 +22,21 @@ class User(Base):
     totp_confirmed: Mapped[bool] = mapped_column(default=False)
     totp_last_step: Mapped[int] = mapped_column(BigInteger, default=0)  # a code works only once
     created_at: Mapped[datetime] = mapped_column(Time, server_default=func.now())
+    all_customers: Mapped[bool] = mapped_column(default=False, server_default=false())  # an admin always sees all
+    memberships: Mapped[list["Membership"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(60), unique=True)
+
+
+class Membership(Base):
+    """This user sees this customer."""
+    __tablename__ = "memberships"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id", ondelete="CASCADE"), primary_key=True)
 
 
 class RecoveryCode(Base):
@@ -105,8 +120,13 @@ class Host(Base):
     containers: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
     containers_at: Mapped[datetime | None] = mapped_column(Time)
     control: Mapped[bool] = mapped_column(default=False)  # chosen on the server, when it joined
-    customer: Mapped[str] = mapped_column(String(60), default="")
+    customer_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id"), index=True)
+    owner: Mapped[Customer | None] = relationship(lazy="selectin", viewonly=True)
     integrations: Mapped[list["Integration"]] = relationship(lazy="selectin", viewonly=True)
+
+    @property
+    def customer(self) -> str:
+        return self.owner.name if self.owner else ""
 
 
 class Item(Base):

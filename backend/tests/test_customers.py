@@ -1,11 +1,14 @@
-"""A user sees the servers of their own customers and nothing of the others. Another customer's server doesn't exist for them."""
+"""A user sees the servers of their own customers and nothing of the others.
+Another customer's server doesn't exist for them."""
+from typing import get_args
+
 import pytest
 from alembic import command
 from fastapi.routing import APIRoute
 from sqlalchemy import select, text
 
 from fleet import discovery, operations
-from fleet.auth import caller
+from fleet.auth import Admin, caller
 from fleet.db import get_engine
 from fleet.main import app
 from fleet.models import AuditEntry, Host, Item
@@ -21,6 +24,20 @@ WITH_SERVER = {"/hosts/{host_id}", "/hosts/{host_id}/refresh", "/hosts/{host_id}
 LISTS = {"/overview", "/hosts", "/running", "/operations", "/discovery", "/discovery/changes", "/inventory",
          "/integrations"}
 OTHERS = {"/operations/{op_id}", "/discovery/changes/reviewed", "/discovery/scan", "/actions", "/console"}
+# About the login and the own account only, or before the login.
+NO_SERVERS = {"/state", "/setup", "/register", "/me", "/auth/login", "/auth/totp/enroll", "/auth/totp/verify",
+              "/auth/fresh-code", "/auth/recovery", "/auth/logout", "/auth/sessions", "/auth/sessions/{session_id}",
+              "/auth/password", "/join"}
+
+
+def api_routes(routes=None):
+    """All routes, also those of included routers."""
+    for r in app.routes if routes is None else routes:
+        if isinstance(r, APIRoute):
+            if r.path.startswith("/api/v1"):
+                yield r
+        elif hasattr(r, "original_router"):
+            yield from api_routes(r.original_router.routes)
 
 
 def uses(d, wanted):
@@ -28,8 +45,14 @@ def uses(d, wanted):
 
 
 def test_every_route_for_users_is_known_here():
-    found = {r.path.removeprefix("/api/v1") for r in app.routes if isinstance(r, APIRoute) and uses(r.dependant, caller)}
+    admin_only = get_args(Admin)[1].dependency
+    routes = list(api_routes())
+    assert len(routes) > 50
+    found = {r.path.removeprefix("/api/v1") for r in routes if uses(r.dependant, caller)}
     assert found == WITH_SERVER | LISTS | OTHERS
+    rest = {r.path.removeprefix("/api/v1") for r in routes
+            if not uses(r.dependant, caller) and not uses(r.dependant, admin_only)}
+    assert rest == NO_SERVERS
 
 
 @pytest.fixture
@@ -77,14 +100,17 @@ def test_filters_dont_open_a_side_door(admin, otto):
 
 def test_another_customers_server_does_not_exist(admin, otto, db):
     body = {"/hosts/{host_id}/console": {"line": "uptime"}, "/hosts/{host_id}/operations": {"action": "apps.check"}}
-    for r in app.routes:
-        path = r.path.removeprefix("/api/v1") if isinstance(r, APIRoute) else ""
-        if path not in WITH_SERVER:
+    tried = set()
+    for r in api_routes():
+        path = r.path.removeprefix("/api/v1")
+        if path not in WITH_SERVER or not uses(r.dependant, caller):
             continue
+        tried.add(path)
         for method in r.methods:
             answers = [otto.call(method, path.format(host_id=n, name="x"), body.get(path)) for n in (2, 3, 999)]
             assert {a.status_code for a in answers} == {404}, path
             assert len({a.text for a in answers}) == 1, "the answer tells that the server exists"
+    assert tried == WITH_SERVER
     theirs, own = (admin.call("GET", f"/operations?host_id={n}").json()[0]["id"] for n in (2, 1))
     assert otto.call("GET", f"/operations/{theirs}").status_code == 404
     assert otto.call("GET", f"/operations/{own}").status_code == 200

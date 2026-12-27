@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased: separate customers
+
+### Added
+- An admin chooses which customers each user sees. Servers, containers, actions, logs, changes and integrations of other customers don't exist for that user.
+- Customers can be renamed, and removed when they have no servers, under Users.
+
+### Changed
+- **New accounts see nothing until an admin chooses.** Accounts from before still see everything, so check them after the update.
+- Giving a server to another customer needs a new code from the authenticator app.
+- Database version 0006. An older Fleet doesn't start with it. To go back, restore the backup that the update made.
+
+### Limits
+- See [Security and operations](docs/SECURITY-AND-OPERATIONS.md#known-limits).
+
 ## Unreleased: SSH button, clean-up
 
 ### Added

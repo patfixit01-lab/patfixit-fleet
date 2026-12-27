@@ -98,7 +98,11 @@ On servers, "Clean up images" deletes images that no container uses, and keeps t
 - A one-time code can be phished. Passkeys can't, but they need a host name and are not built yet.
 - Images follow a version tag (`postgres:17-alpine`), not a fixed digest. An update can bring a newer minor version.
 - Whoever takes over Fleet can read the state of all servers, and run the actions on every server with control. That includes installing apps, which run as root. Connect servers that only need watching as "Look only".
-- Users see all customers. Limiting a user to one customer is not built yet, so don't give customers an account.
+- **Customers are kept apart by the program, not yet by the database.** Every query for a user goes through one function (`own` in `auth.py`), and a test fails for each new route that nobody checked. A mistake there would still show something, because a second lock in the database (row-level security) is not built yet.
+- Admins and API tokens see all customers. A user has the same role for all customers they see.
+- The history of a server moves with it when you give it to another customer.
+- Two customers can't both have a server with the same address, for example 192.168.1.10.
+- Devices without a server, and servers without a customer, are shown only to people who see everything.
 - "Switch off server" can't tell when it is safe to unplug.
 - Fleet's copy of `patfixit.sh` is updated when you connect a server again, not by itself.
 - Fleet itself and all servers have to be reachable over IPv4.

@@ -32,6 +32,8 @@ Decided on 25 December 2026. They answer the open questions in [IMPLEMENTATION_R
 | 26 | Windows uses the same SSH connection, with Windows' own SSH server. No agent service of its own. Domain controllers are refused, because Fleet would need an account for the whole domain |
 | 27 | **Keeps 14.** Discovery compares what connected servers send. It never scans the network and never logs in to something it found. Other devices come from the address tables that servers have anyway |
 | 28 | An integration is a health check without a password for now. Each connection to an API of another product comes on its own, with its own approval and the smallest right that product has |
+| 29 | The SSH button of a server opens the owner's Termix. Fleet itself still opens no shell (27 December 2026) |
+| 30 | A user sees only the customers that an admin chose. Another customer's server answers like one that doesn't exist (27 December 2026) |
 
 ## Open
 

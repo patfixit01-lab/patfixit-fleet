@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type Container, type Host, type HostDetails, type Me } from "./api";
+import { api, type Container, type Customer, type Host, type HostDetails, type Me } from "./api";
 import { adminApi } from "./fresh";
 import { Apps, ContainerButtons, ControlArea, FailedServices, Services } from "./control";
 import { byCustomer } from "./several";
@@ -257,15 +257,15 @@ function NameAndCustomer({ host }: { host: Host }) {
   const [name, setName] = useState(host.name);
   const [customer, setCustomer] = useState(host.customer);
   const [done, setDone] = useState("");
-  const { data } = useLoad<Host[]>("/hosts");
+  const { data } = useLoad<Customer[]>("/customers");
   return (
     <>
       <h2>Name and customer</h2>
-      <Form submit="Save" action={async () => { setDone(""); await api("PATCH", `/hosts/${host.id}`, { name, customer }); setDone("Saved."); }}>
+      <Form submit="Save" action={async () => { setDone(""); await adminApi("PATCH", `/hosts/${host.id}`, { name, customer }); setDone("Saved."); }}>
         <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} required />
         <Field label="Customer" value={customer} onChange={(e) => setCustomer(e.target.value)} maxLength={60} list="customers"
-          hint="Servers with the same customer are shown together." />
-        <datalist id="customers">{[...new Set(data?.map((h) => h.customer).filter(Boolean))].map((c) => <option key={c} value={c} />)}</datalist>
+          hint="Decides which users see this server. A new name makes a new customer." />
+        <datalist id="customers">{data?.map((c) => <option key={c.id} value={c.name} />)}</datalist>
         <Notice kind="good">{done}</Notice>
       </Form>
     </>

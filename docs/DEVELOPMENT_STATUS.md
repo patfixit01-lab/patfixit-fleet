@@ -1,6 +1,6 @@
 # Development status
 
-Last change: 26 December 2026, version 0.5.
+Last change: 27 December 2026, version 0.5.
 
 ## What works
 
@@ -9,19 +9,19 @@ Last change: 26 December 2026, version 0.5.
 | A. Overview | Servers online, containers, problems, health of each server. Running jobs are under Activity |
 | B. Infrastructure | Linux and Windows servers with system details, grouped by customer. Discovery with changes, devices and virtual machines |
 | C. Docker | All containers of all servers on one page. State, use, logs, details, start, stop, restart. Apps of the PatFixIt catalog: install, update, remove |
-| D. Terminal | **Partly:** a command line with a fixed list. A full shell waits for a [decision](IMPLEMENTATION_ROADMAP.md#decisions-that-are-needed) |
+| D. Terminal | A command line with a fixed list. For a full shell, the SSH button opens your Termix |
 | E. Network | Traffic of each server only |
 | F. Storage | Disk use with alerts, "Back up now" for apps. No NAS, disk health or restore |
 | G. Automation | One action on many servers, history, results. No schedules or own scripts |
 | H. Monitoring | CPU, memory, disk, temperature, services, containers, 24 hours, alerts |
 | I. AI | No |
-| J. Users and security | One-time codes, three roles, sessions, API tokens, audit log. No rights for single servers or customers |
+| J. Users and security | One-time codes, three roles, sessions, API tokens, audit log. Each user sees chosen customers only. No rights for single servers |
 
 ## How it was tested
 
 | Test | Covers |
 |---|---|
-| Backend tests on a real PostgreSQL, 320 of them | Login, roles, joining, hostile and strange input, a dead server, a changed host key, lost connections, tokens, alerts, upgrade and downgrade of the database |
+| Backend tests on a real PostgreSQL, 368 of them | Login, roles, joining, hostile and strange input, a dead server, a changed host key, lost connections, customers, tokens, alerts, upgrade and downgrade of the database |
 | Linting, types, shell check, known flaws in packages | Each push |
 | Installation on fresh Ubuntu 22.04, 24.04 and 26.04 machines | Install, update, backup, restore, uninstall |
 | Chrome on those machines, desktop and phone size | Join a server, install an app with the real `patfixit.sh`, logs, restart, stop, start, check-up, remove, command center, command line, an app outside Docker, services, SSH lost and back |
@@ -29,6 +29,8 @@ Last change: 26 December 2026, version 0.5.
 
 ## Not tested
 
+- A real Termix behind the SSH button.
+- An update of a database with many customers and servers.
 - Restarting or switching off a real server.
 - Windows Server 2019, Windows 10 and 11, Hyper-V, a real Proxmox host.
 - Updating an app from Fleet when there really is a new version.

@@ -117,7 +117,8 @@ def add_user(admin):
         assert b.call("POST", "/register", {"username": name, "password": PASSWORD}).status_code == 202
         uid = next(u["id"] for u in admin.call("GET", "/users").json() if u["username"] == name)
         assert admin.call("PATCH", f"/users/{uid}", {
-            "role": role, "status": "active", "all_customers": all_customers, "customers": list(customers)}).status_code == 200
+            "role": role, "status": "active", "all_customers": all_customers, "customers": list(customers)}
+                          ).status_code == 200
         b.login(name)
         b.id = uid
         return b

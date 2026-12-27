@@ -1,7 +1,8 @@
 import { type ReactNode, useState } from "react";
-import { api, type Device, type Entry, type Host, type Me, type Overview, type Role, type User } from "./api";
+import { api, type Customer, type Device, type Entry, type Host, type Me, type Overview, type Role, type User } from "./api";
 import { adminApi } from "./fresh";
 import { Alerts } from "./alerts";
+import { Customers, Sees, type Seen } from "./customers";
 import { HostGrid } from "./servers";
 import { QuickActions } from "./several";
 import { TermixAddress } from "./ssh";
@@ -67,7 +68,7 @@ export function OverviewPage({ me }: { me: Me }) {
           {me.role === "admin"
             ? <><p>Connect your first server. It takes one command there and one click here.</p>
                 <a className="button primary" href="#servers/add">Add server</a></>
-            : <p>An admin has to connect a server first.</p>}
+            : <p>{me.sees_nothing ? "An admin has to choose first which customers you may see." : "An admin has to connect a server first."}</p>}
         </section>
       )}
       {data && <p className="dim end">Fleet {data.version}</p>}
@@ -87,12 +88,13 @@ function WaitingNote({ n, one, many, to }: { n: number; one: string; many: strin
 export function UsersPage() {
   const { data, error, reload } = useLoad<User[]>("/users");
   const settings = useLoad<{ signup: boolean }>("/settings");
+  const customers = useLoad<Customer[]>("/customers");
   const [bad, setBad] = useState("");
   const [ask, setAsk] = useState<number>();
   const run = async (f: () => Promise<unknown>) => {
     setBad(""); setAsk(undefined);
     try { await f(); } catch (e) { setBad(message(e)); }
-    await Promise.all([reload(), settings.reload()]);
+    await Promise.all([reload(), settings.reload(), customers.reload()]);
   };
   const change = (u: User, body: object) => run(() => adminApi("PATCH", `/users/${u.id}`, body));
   const waiting = data?.filter((u) => u.status === "pending") ?? [];
@@ -102,8 +104,8 @@ export function UsersPage() {
       <h1>Users</h1>
       <Notice>{error || bad}</Notice>
       {waiting.length > 0 && <h2>Waiting for approval</h2>}
-      <ul className="list">{waiting.map((u) => <Waiting key={u.id} user={u}
-        approve={(role) => change(u, { role, status: "active" })} refuse={() => run(() => api("DELETE", `/users/${u.id}`))} />)}</ul>
+      <ul className="list">{customers.data && waiting.map((u) => <Waiting key={u.id} user={u} customers={customers.data!}
+        approve={(role, seen) => change(u, { role, status: "active", ...seen })} refuse={() => run(() => api("DELETE", `/users/${u.id}`))} />)}</ul>
       {waiting.length > 0 && <h2>Accounts</h2>}
       <ul className="list">
         {others.map((u) => (
@@ -118,11 +120,14 @@ export function UsersPage() {
                 {u.status === "disabled" ? <button onClick={() => change(u, { status: "active" })}>Switch on</button>
                   : ask === u.id ? <button className="danger" onClick={() => change(u, { status: "disabled" })}>Really switch off</button>
                   : <button onClick={() => setAsk(u.id)}>Switch off</button>}
+                {u.role !== "admin" && customers.data && <Sees user={u.username} all={u.all_customers} chosen={u.customers} customers={customers.data}
+                  save={(seen) => change(u, seen)} />}
               </>
             )}
           </li>
         ))}
       </ul>
+      {customers.data && <Customers customers={customers.data} run={run} />}
       {settings.data && (
         <label className="check"><input type="checkbox" checked={settings.data.signup}
           onChange={(e) => run(() => adminApi("PATCH", "/settings", { signup: e.target.checked }))} />
@@ -140,14 +145,17 @@ function RolePicker({ value, onChange, label }: { value: Role; onChange: (r: Rol
   );
 }
 
-function Waiting({ user, approve, refuse }: { user: User; approve: (r: Role) => void; refuse: () => void }) {
+function Waiting({ user, customers, approve, refuse }: { user: User; customers: Customer[]; approve: (r: Role, seen: Seen) => void; refuse: () => void }) {
+  // Without any customers there is nothing to keep apart.
+  const [seen, setSeen] = useState<Seen>({ all_customers: customers.length === 0, customers: [] });
   const [role, setRole] = useState<Role>("viewer");
   return (
     <li>
       <div className="grow"><strong>{user.username}</strong><small>Asked on {when(user.created_at)}</small></div>
       <RolePicker value={role} label={`Role for ${user.username}`} onChange={setRole} />
-      <button className="primary" onClick={() => approve(role)}>Approve</button>
+      <button className="primary" onClick={() => approve(role, seen)}>Approve</button>
       <button onClick={refuse}>Refuse</button>
+      {role !== "admin" && <Sees user={user.username} all={seen.all_customers} chosen={seen.customers} customers={customers} save={setSeen} />}
     </li>
   );
 }
@@ -156,7 +164,7 @@ const ACTIONS: Record<string, string> = {
   "login": "Login", "logout": "Logout", "setup": "First admin created", "setup.code": "Setup code made on the server",
   "totp.setup": "Authenticator set up", "account.request": "Asked for an account", "account.refuse": "Account refused",
   "user.change": "Account changed", "user.reset": "Account reset on the server", "session.end": "Session ended",
-  "password.change": "Password changed", "settings.change": "Setting changed", "host.code": "Join code made", "host.code.cancel": "Join codes cancelled", "command.run": "Command", "discovery.change": "Changes found", "discovery.scan": "Scan started", "discovery.settings": "Discovery changed", "discovery.reviewed": "Changes reviewed",
+  "password.change": "Password changed", "settings.change": "Setting changed", "host.code": "Join code made", "host.code.cancel": "Join codes cancelled", "command.run": "Command", "customer.change": "Customer renamed", "customer.remove": "Customer removed", "discovery.change": "Changes found", "discovery.scan": "Scan started", "discovery.settings": "Discovery changed", "discovery.reviewed": "Changes reviewed",
   "integration.approve": "Check approved", "integration.remove": "Check removed", "integration.move": "Check follows a new port", "inventory.ignore": "Set aside", "inventory.offer": "Offered again",
   "host.join": "Server asked to join", "host.approve": "Server approved", "host.remove": "Server removed", "host.change": "Server renamed or moved", "alerts.change": "Alerts changed",
   "host.blocked": "Server blocked", "action.start": "Action started", "action.end": "Action ended", "logs.read": "Logs read",

@@ -1,8 +1,9 @@
 export type Role = "viewer" | "operator" | "admin";
-export interface Me { username: string; role: Role; stage: "password" | "full"; csrf: string; code_ready: boolean }
+export interface Me { username: string; role: Role; stage: "password" | "full"; csrf: string; code_ready: boolean; sees_nothing: boolean }
+export interface Customer { id: number; name: string; servers: number }
 export interface User {
   id: number; username: string; role: Role; status: "pending" | "active" | "disabled";
-  code_ready: boolean; created_at: string; self: boolean;
+  code_ready: boolean; created_at: string; self: boolean; all_customers: boolean; customers: number[];
 }
 export interface Overview {
   version: string; accounts_waiting: number | null;

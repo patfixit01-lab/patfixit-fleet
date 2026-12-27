@@ -20,7 +20,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from . import audit, poller
-from .auth import ROLES, Caller, Db, Reader, client_ip, now, problem
+from .auth import ROLES, Caller, Db, Reader, client_ip, now, own, own_host, problem
 from .db import get_engine
 from .models import Host, Operation
 from .poller import KeyChanged, Target, Trouble
@@ -342,8 +342,8 @@ async def supervise() -> None:
 def controlled(db: Session, host_id: int, caller: Caller) -> Host:
     if ROLES.index(caller.role) < ROLES.index("operator"):
         raise problem(403, "not_allowed", "This needs the role operator.")
-    h = db.get(Host, host_id)
-    if h is None or h.status == "waiting":
+    h = own_host(db, caller, host_id)
+    if h.status == "waiting":
         raise problem(404, "not_found", "This server doesn't exist.")
     if h.status != "active":
         raise problem(409, "blocked", "Fleet stopped talking to this server.")
@@ -446,7 +446,8 @@ def start_on_several(body: Several, c: Reader, request: Request, db: Db) -> list
 
 @router.get("/operations")
 def operations(c: Reader, db: Db, host_id: int | None = None, batch: str = "") -> list[dict[str, Any]]:
-    q = select(Operation).order_by(Operation.created_at.desc()).limit(200 if batch else 50)
+    q = select(Operation).where(own(c, Operation.host_id)).order_by(Operation.created_at.desc())
+    q = q.limit(200 if batch else 50)
     if batch:
         q = q.where(Operation.batch == batch)
     return [show(o) for o in db.scalars(q if host_id is None else q.where(Operation.host_id == host_id))]
@@ -454,7 +455,7 @@ def operations(c: Reader, db: Db, host_id: int | None = None, batch: str = "") -
 
 @router.get("/operations/{op_id}")
 def operation(op_id: str, c: Reader, db: Db) -> dict[str, Any]:
-    op = db.get(Operation, op_id)
+    op = db.scalar(select(Operation).where(Operation.id == op_id, own(c, Operation.host_id)))
     if op is None:
         raise problem(404, "not_found", "This action doesn't exist.")
     # Output can hold addresses and names of files. Looking at servers doesn't need it.
