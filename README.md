@@ -14,7 +14,7 @@ One command center for all your self-hosted servers, in the browser on a compute
 | **Every app on one page** | All containers of all servers, and apps outside Docker that listen on the network. Found by themselves, with buttons to open, start, stop, restart and read logs |
 | **Command line** | `docker ps`, `docker restart NAME`, `systemctl status NAME`, `journalctl -u NAME`, `df -h` and more, on one or many servers. A [fixed list](docs/SECURITY-AND-OPERATIONS.md#the-command-line), not a shell |
 | **Discovery** | What is new, changed or gone on all servers, other devices in the network, and an [Integrations Center](docs/DISCOVERY.md) where you approve health checks |
-| **Windows** | Windows Server 2019 or later, Windows 10 and 11: state, services, containers, restart. [Differences](docs/WINDOWS.md) |
+| **Windows** | State, services, containers, restart. Tested on Windows Server 2022 and 2025. Server 2019, Windows 10 and 11 should work, but were not tested. [Differences](docs/WINDOWS.md) |
 | **Services** | List, status, logs, start, stop, restart |
 | **Containers** | Start, stop, restart, logs, details |
 | **Apps** | Install any of the 36 apps in the [PatFixIt](https://github.com/patfixit01-lab/patfixit-homelab) catalog, update with automatic rollback, remove (data stays), open |
@@ -25,9 +25,46 @@ One command center for all your self-hosted servers, in the browser on a compute
 | **API** | Tokens for your own scripts, read-only or with everyday actions. See [the API](docs/API.md) |
 | **People** | Password with one-time code, sign-up with approval, three roles, activity list and audit log |
 
-**Not built yet:** a full terminal, managing Proxmox and other apps through their own API, limiting a user to one customer, MCP, and SAFE TO UNPLUG. See [the plan](#the-plan).
+**Not built yet:** a full terminal, scheduled backups, managing Proxmox and other apps through their own API, limiting a user to one customer (today every user sees every customer), MCP, and SAFE TO UNPLUG. See [the plan](#the-plan).
 
 ![The command center: one action, many servers](docs/images/command-center.png)
+
+## What's new in 0.5
+
+| New | What it means for you |
+|---|---|
+| **Windows servers** | Connect them with one PowerShell command. See their state, control services and containers, restart them |
+| **Discovery** | Fleet tells you what is new, changed or gone on your servers, and which other devices it noticed |
+| **Integrations Center** | Fleet recognizes about 60 products. You approve a check, and Fleet tells you when one stops answering |
+| **Safe updates** | An update that fails goes back by itself, with its data. Backups from older versions can be restored |
+| **Better protection** | Changes of accounts, servers, alerts, tokens and discovery need a new one-time code. A connected server can't be pushed out by another one |
+| **Fewer wrong messages** | No false "container gone" any more. Full ZFS pools and containers that ran out of memory are shown as problems |
+| **From anywhere** | A guide for [Twingate](docs/TWINGATE.md), without an open port |
+
+Everything in detail, also what was not tested yet: [changelog](CHANGELOG.md). Known weak points and the next steps: [engineering review](docs/ENGINEERING-REVIEW.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+  You[Browser or phone] -->|HTTPS, port 7777| Fleet
+  subgraph Controller [Your Fleet machine]
+    Fleet --- DB[(Database)]
+  end
+  Fleet -->|SSH| L[Linux servers]
+  Fleet -->|SSH| W[Windows servers]
+  Fleet -->|only checks you approved| A[Apps and devices]
+  Fleet -->|alerts| T[Telegram, ntfy]
+```
+
+1. **One machine runs Fleet.** All others are only connected to it. Install Fleet once, not on every server.
+2. **Connecting:** you make a code in Fleet and run one command on the server. You compare a fingerprint and approve.
+3. **Looking:** Fleet logs in over SSH and reads the state, every 10 seconds on Linux and every 20 on Windows. Containers and services come every 30 or 60 seconds.
+4. **Doing:** you press a button or type a command. Fleet turns it into one action from a fixed list, and the server checks that list again. Each action runs once, also when the connection breaks.
+5. **Noticing:** every 5 minutes Fleet compares the reports with what was there before. It doesn't scan your network.
+6. **Telling you:** a problem that stays for 2 minutes sends an alert, and another message says when it is over.
+
+**When Fleet is off, your servers and apps go on as before.** Only the dashboard and its alerts are missing.
 
 ## Step 1: Prepare a server
 
@@ -94,7 +131,7 @@ The setup code works for 24 hours. For a new one: `sudo ./install.sh setup-code`
 Do this for each server, also for the one that Fleet runs on. It needs Linux with SSH and Python 3.9 or later, or [Windows](docs/WINDOWS.md).
 
 1. In Fleet: **Servers**, **Add server**. Choose **Look and control** or **Look only**, then **Make a join code**.
-2. Copy the command and run it on the server. It shows what it will add, and asks for the join code.
+2. Copy the command and run it on the server that you want to connect, not on the one with Fleet, unless you connect that one. It shows what it will add, and asks for the join code.
 3. Back in Fleet: compare the fingerprint and click **Approve**.
 
 The first numbers appear after a few seconds, and all its apps within a minute, in Docker or not. Apps that you add there later show up on their own.
@@ -209,8 +246,9 @@ Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 | Phase | Result | State |
 |---|---|---|
 | F1, F2a | Installer, login, accounts, live view | Done |
-| F2b, F2c | Alerts by Telegram and ntfy, API tokens | **This version.** MCP comes later |
-| F3 | Control, app catalog, backups, command center, customers, services, command line | **This version** |
+| F2b, F2c | Alerts by Telegram and ntfy, API tokens | Done. MCP comes later |
+| F3 | Control, app catalog, backups, command center, customers, services, command line | Done |
+| 0.5 | Windows servers, discovery, Integrations Center, safe updates | **This version** |
 | Next | Users limited to one customer, a schedule for backups and checks, backup age | Planned |
 | F4 | SAFE TO UNPLUG and maintenance mode. Needs a test on real hardware | Planned |
 | F5, F6 | Proxmox, and a decision about a terminal | Planned |
@@ -234,6 +272,6 @@ Documents: [architecture](docs/SYSTEM_ARCHITECTURE.md), [decisions](docs/DECISIO
 
 | Repository | Role |
 |---|---|
-| [patfixit-public](https://github.com/patfixit01-lab/patfixit-public) | `patfixit.sh` with its app catalog, and the Windows Console |
+| [patfixit-public](https://github.com/patfixit01-lab/patfixit-public) | `patfixit.sh` for use without Fleet, and the Windows Console |
 | **patfixit-fleet** | This web dashboard |
-| [patfixit-homelab](https://github.com/patfixit01-lab/patfixit-homelab) | Planned: a reference setup |
+| [patfixit-homelab](https://github.com/patfixit01-lab/patfixit-homelab) | `patfixit.sh` with the app catalog. Fleet uses a fixed, checked version of it |
