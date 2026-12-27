@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import audit
+from . import audit, backups
 from .auth import Admin, Db, FreshAdmin, client_ip, now, problem
 from .db import get_engine
 from .models import Alert, Host, Setting
@@ -27,6 +27,7 @@ log = logging.getLogger("fleet.alerts")
 router = APIRouter(prefix="/api/v1")
 EVERY, STAYS = 30, timedelta(minutes=2)  # shorter problems, such as a restart, are not worth a message
 CONTEXT = "alerts"
+TOLD, OWN = "backup_told", (0, "backup")  # a problem of Fleet itself belongs to no server
 
 
 class Channels(BaseModel):
@@ -118,6 +119,12 @@ def check() -> tuple[Channels, list[tuple[str, str, bool, list[tuple[int, str]]]
                                  any(a.level == "critical" for a in begun), [(h.id, a.key) for a in begun]))
             if over:
                 messages.append((f"OK again: {name}", "\n".join(f"Over: {t}" for t in over), False, []))
+        backup = backups.state(db)["problem"]
+        if backup and not db.get(Setting, TOLD):
+            messages.append(("Problem: Fleet's backup", backup, True, [OWN]))
+        elif not backup and (told := db.get(Setting, TOLD)):
+            messages.append(("OK again: Fleet's backup", "The last backup is good.", False, []))
+            db.delete(told)
         db.commit()
     return channels, messages
 
@@ -125,6 +132,9 @@ def check() -> tuple[Channels, list[tuple[str, str, bool, list[tuple[int, str]]]
 def mark_sent(keys: list[tuple[int, str]]) -> None:
     with Session(get_engine()) as db:
         for key in keys:
+            if key == OWN:
+                db.merge(Setting(key=TOLD, value=True))
+                continue
             a = db.get(Alert, key)
             if a:
                 a.sent_at = now()

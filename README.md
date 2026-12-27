@@ -25,7 +25,7 @@ One command center for all your self-hosted servers, in the browser on a compute
 | **API** | Tokens for your own scripts, read-only or with everyday actions. See [the API](docs/API.md) |
 | **People** | Password with one-time code, sign-up with approval, three roles, activity list and audit log |
 
-**Not built yet:** a full terminal, scheduled backups, managing Proxmox and other apps through their own API, limiting a user to one customer (today every user sees every customer), MCP, and SAFE TO UNPLUG. See [the plan](#the-plan).
+**Not built yet:** a full terminal, managing Proxmox and other apps through their own API, limiting a user to one customer (today every user sees every customer), MCP, and SAFE TO UNPLUG. See [the plan](#the-plan).
 
 ![The command center: one action, many servers](docs/images/command-center.png)
 
@@ -190,13 +190,15 @@ Run them in `~/patfixit-fleet`:
 |---|---|
 | `sudo ./install.sh status` | Is it running, certificate, last backup, audit log check |
 | `sudo ./install.sh logs` | Last messages of the server |
-| `sudo ./install.sh backup` | Back up the database |
+| `sudo ./install.sh schedule on` | A backup each night, with a restore test. An alert when one fails or is late |
+| `sudo ./install.sh backup-target USER@MACHINE` | Send a copy of each nightly backup to another machine, over SSH |
+| `sudo ./install.sh backup` | Back up the database now |
 | `sudo ./install.sh restore FILE` | Put a backup back, also one from an older version. Backs up the current state first |
 | `sudo ./install.sh reset-user NAME` | New password when someone is locked out |
 | `git pull && sudo ./install.sh install` | Update. Makes a backup first, and goes back by itself when it fails |
 | `sudo ./install.sh uninstall` | Remove Fleet, **keep** the data |
 
-**Copy backups to another machine,** and keep `/opt/patfixit-fleet/secrets/master_key` in a different place. Without that key, a restored Fleet can't read the one-time code setups.
+**Switch on nightly backups with a copy on another machine** ([how](docs/BACKUPS.md)), and keep `/opt/patfixit-fleet/secrets/master_key` in a different place. Without that key, a restored Fleet can't read the one-time code setups.
 
 ## If something goes wrong
 
@@ -249,7 +251,8 @@ Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 | F2b, F2c | Alerts by Telegram and ntfy, API tokens | Done. MCP comes later |
 | F3 | Control, app catalog, backups, command center, customers, services, command line | Done |
 | 0.5 | Windows servers, discovery, Integrations Center, safe updates | **This version** |
-| Next | Users limited to one customer, a schedule for backups and checks, backup age | Planned |
+| After 0.5 | Tested backup each night, copy on another machine | On `main` |
+| Next | Users limited to one customer, schedules for checks | Planned |
 | F4 | SAFE TO UNPLUG and maintenance mode. Needs a test on real hardware | Planned |
 | F5, F6 | Proxmox, and a decision about a terminal | Planned |
 

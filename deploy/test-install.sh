@@ -157,6 +157,36 @@ sudo ./install.sh install --yes --restore "$old_dump"
 [[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the backup was not used"
 [[ $(sums) == "$old" ]] || fail "keys or certificates changed"
 
+step "A backup each night, tested, with a copy on another machine"
+me=$(id -un); mkdir -p ~/.ssh; chmod 700 ~/.ssh
+refuses sudo ./install.sh backup-target --yes 'x;id@host'
+refuses sudo ./install.sh backup-target --yes "$me@192.168.255.254"
+sudo ./install.sh backup-target --yes "$me@$ip" | tee /tmp/target.txt
+refuses sudo ./install.sh schedule on --yes  # the other machine doesn't know the key yet
+sed -n 's/^ *\(restrict,command=.*\)$/\1/p' /tmp/target.txt | grep . >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys
+sudo ./install.sh schedule on --yes
+state() { sql "SELECT value->>'$1' FROM settings WHERE key = 'backup'"; }
+[[ $(state ok) == true && $(state copied) == true ]] || fail "the first backup did not work: $(state text)"
+[[ $(systemctl is-enabled patfixit-fleet-backup.timer) == enabled ]] || fail "no timer"
+[[ $(sudo stat -c '%U %a' $DIR/backup/run $DIR/backup/key | sort -u) == $'root 600\nroot 700' ]] || fail "someone else can change the job or read its key"
+[[ $(databases) == "fleet" ]] || fail "the restore test left a database"
+copy=$(find ~/fleet-backups -name '*.tar'); [[ -n $copy ]] || fail "no copy"
+# The key can only add a file. It can't look, delete or run anything
+sudo ssh -i $DIR/backup/key -o UserKnownHostsFile=$DIR/backup/known_hosts -o BatchMode=yes "$me@$ip" 'rm -rf fleet-backups' < /dev/null > /dev/null 2>&1 || true
+[[ -s $copy ]] || fail "the key can delete copies"
+mkdir /tmp/copy; tar -C /tmp/copy -xf "$copy"; sudo ./install.sh restore --yes /tmp/copy/*.dump
+for i in $(seq 16); do sudo touch -d "2020-01-01" "$DIR/backups/fleet-202001$(printf %02d "$i")-000000-auto-$key.dump"; done
+manual=$(sudo find $DIR/backups -name '*.dump' ! -name '*-auto-*' | wc -l)
+sudo systemctl start patfixit-fleet-backup.service
+[[ $(sudo find $DIR/backups -name '*-auto-*.dump' | wc -l) == 14 ]] || fail "old backups are not cleaned up"
+[[ $(sudo find $DIR/backups -name '*.dump' ! -name '*-auto-*' | wc -l) == "$manual" ]] || fail "backups made by hand were deleted"
+sed -i '/fleet-backups/d' ~/.ssh/authorized_keys
+refuses sudo systemctl start patfixit-fleet-backup.service
+[[ $(state ok) == false && $(state text) == *copy* ]] || fail "a failed copy is not noticed"
+sudo ./install.sh status | tee /tmp/out; grep -q "copy" /tmp/out || fail "status hides the failed copy"
+sudo ./install.sh schedule off --yes
+[[ -z $(state ok) && ! -e /etc/systemd/system/patfixit-fleet-backup.timer ]] || fail "the schedule is still on"
+
 step "Status, reset, setup code"
 sudo ./install.sh status
 [[ $(sudo ./install.sh reset-user boss --yes) == *"New password"* ]] || fail "no new password"

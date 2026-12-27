@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased: nightly backups
+
+### Added
+- `install.sh schedule on`: a backup of Fleet each night. Each one is read back into a separate database before it counts. The last 14 stay.
+- `install.sh backup-target USER@MACHINE`: a copy goes to another machine over SSH, with a key that can only add files there.
+- An alert by Telegram or ntfy when a backup fails or is older than 50 hours. Admins see the last one on the overview.
+
+### Upgrade
+- The database doesn't change. Nothing is switched on by itself.
+
+### Not tested
+- A NAS as the other machine, and a large database.
+
 ## Unreleased: safe updates
 
 ### Fixed
