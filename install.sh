@@ -418,6 +418,7 @@ cmd_backup_target() {
     install -d -m 700 "$conf"
     [[ -s $conf/key ]] || ssh-keygen -q -t ed25519 -N '' -C patfixit-fleet-backup -f "$conf/key"
     printf '%s\n' "$new" > "$conf/known_hosts"; printf '%s\n' "$t" > "$conf/target"
+    chmod 600 "$conf/key" "$conf/known_hosts" "$conf/target"  # umask is not enough where /opt has default rights of its own
     printf '\nOn %s, as %s, add this one line to ~/.ssh/authorized_keys:\n\n' "$host" "${t%%@*}"
     # shellcheck disable=SC2016  # it has to arrive as it is
     printf '  restrict,command="umask 077; mkdir -p fleet-backups && cd fleet-backups && f=fleet-$(date +%%Y%%m%%d-%%H%%M%%S)-$$.tar && cat > $f.part && mv $f.part $f && sha256sum < $f" %s\n\n' "$(< "$conf/key.pub")"
