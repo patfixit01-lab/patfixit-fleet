@@ -35,6 +35,17 @@ for f in db_password master_key; do if [[ $inspect == *"$(sudo cat $DIR/secrets/
 [[ $(sudo docker exec patfixit-fleet-app-1 id -u) == 10001 ]] || fail "the app runs as another user"
 sudo -u nobody ls $DIR/secrets 2>/dev/null && fail "other users can read the secrets"
 
+step "TRACE"
+sudo systemctl start ssh; sudo apt-get install -y -qq strace > /dev/null 2>&1; me=$(id -un); mkdir -p ~/.ssh; chmod 700 ~/.ssh
+m() { echo "MODE $1: $(sudo stat -c '%a %U %z' $DIR/backup/key)"; }
+sudo ./install.sh backup-target --yes "$me@$ip" > /tmp/target.txt; m made
+sudo strace -f -o /tmp/tr1 -e trace=chmod,fchmod,fchmodat,rename,renameat2,openat,execve ./install.sh schedule on --yes || true; m first
+sudo grep 'backup/key\|chmod' /tmp/tr1 | cut -c1-200 | head -40
+sed -n 's/^ *\(restrict,command=.*\)$/\1/p' /tmp/target.txt >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys; m line
+sudo ./install.sh schedule on --yes || true; m second
+sudo tail -30 /var/log/patfixit-fleet.log
+exit 1
+
 step "Use it in a browser"
 python3 -m venv /tmp/e2e && /tmp/e2e/bin/pip install -q playwright pyotp pexpect
 sudo systemctl start ssh
