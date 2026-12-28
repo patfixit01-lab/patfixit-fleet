@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased: details, fixes and speed
+
+### Added
+- **Click a container** to see everything about it: how it is in one sentence, logs, health checks, what `systemctl` and `journalctl` say, what happened in the last 24 hours, and processes. Install, open, update and remove are there as well.
+- **Fix** next to each problem that Fleet can solve. It restarts what broke, or cleans up a full disk, then asks the server again and says whether it is fixed, with the log.
+- **Common commands** as buttons under Command line, for disk, services, logs, Docker, network and maintenance.
+
+### Changed
+- **Faster:** logs, details and the list of apps use the SSH connection that is open already, instead of a new one each time. The page of a server loads the 24-hour chart once a minute, not every 5 seconds, and large lists are compressed.
+- Each service that failed is a problem of its own now, so an alert about "Failed: a, b" comes once more in the new form.
+- API: the 24-hour history moved from `/hosts/ID` to `/hosts/ID/history`.
+- Fleet's program on servers is version 5. **Run "Add server" again on each server** for the details and the new commands.
+
 ## Unreleased: control center
 
 ### Added

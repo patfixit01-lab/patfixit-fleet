@@ -52,7 +52,7 @@ BASE = {
 def put(db, number=1, platform="linux", age=0, **change):
     h = db.get(Host, number)
     h.containers = ContainerReport.model_validate(BASE | change).model_dump()
-    h.system = {"disks": [], "os": "Debian 13", "kernel": "6.12", "agent": 4, "platform": platform}
+    h.system = {"disks": [], "os": "Debian 13", "kernel": "6.12", "agent": 5, "platform": platform}
     h.seen_at = now() - timedelta(minutes=age)
     db.commit()
 

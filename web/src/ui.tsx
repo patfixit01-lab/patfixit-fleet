@@ -7,13 +7,16 @@ export const message = (e: unknown) => (e instanceof ApiError ? e.message : "Som
 export function useLoad<T>(path: string, seconds = 0) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
-  const last = useRef(0);
+  const last = useRef(0), open = useRef(0);
   const reload = useCallback(async (background = false) => {
+    if (background && open.current) return;  // a slow server gets time to answer, instead of the same question again
+    open.current++;
     const mine = ++last.current;  // an older answer that arrives late must not replace a newer one
     try {
       const next = await api<T>("GET", path, undefined, background);
       if (mine === last.current) { setData(next); setError(""); }
     } catch (e) { if (mine === last.current) setError(message(e)); }
+    finally { open.current--; }
   }, [path]);
   useEffect(() => {
     void reload();

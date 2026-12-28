@@ -11,7 +11,7 @@ type Can = (name: string) => Action | undefined;
 interface Result { id: number; line: string; host: string; answer?: Answer; bad?: string }
 
 export function CommandLine({ hosts, ask }: { hosts: Host[]; ask: Ask }) {
-  const { data: help } = useLoad<{ command: string; what: string }[]>("/console");
+  const { data: help } = useLoad<{ command: string; what: string; group: string }[]>("/console");
   const [on, setOn] = useState<number[]>(hosts.slice(0, 1).map((h) => h.id));  // a server that comes back later is never chosen by itself
   const [line, setLine] = useState("");
   const [bad, setBad] = useState("");
@@ -22,9 +22,9 @@ export function CommandLine({ hosts, ask }: { hosts: Host[]; ask: Ask }) {
   const count = useRef(0);
   const input = useRef<HTMLInputElement>(null);
   const chosen = hosts.length === 1 ? hosts : hosts.filter((h) => on.includes(h.id));
-  const run = async (e: FormEvent) => {
-    e.preventDefault();
-    const text = line.trim();
+  const windows = hosts.some((h) => h.platform === "windows"), linux = hosts.some((h) => h.platform !== "windows");
+  const groups = [...new Set(help?.map((x) => x.group))].filter((g) => (g === "Windows" ? windows : linux));
+  const run = async (text: string) => {
     if (busy || !text) return;
     if (!chosen.length) { setBad("Choose a server."); return; }
     setBusy(true); setBad("");
@@ -59,18 +59,13 @@ export function CommandLine({ hosts, ask }: { hosts: Host[]; ask: Ask }) {
           <button type="button" className="link" onClick={() => setOn(chosen.length === hosts.length ? [] : hosts.map((h) => h.id))}>{chosen.length === hosts.length ? "None" : "All"}</button>
         </div>
       )}
-      <form onSubmit={run}>
+      <form onSubmit={(e: FormEvent) => { e.preventDefault(); void run(line.trim()); }}>
         <input ref={input} aria-label="Command" value={line} onChange={(e) => setLine(e.target.value)} placeholder={hosts.length === 1 ? `Command for ${hosts[0]!.name}, such as docker ps` : "docker ps"}
           autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={300}
           onKeyDown={(e) => { if (e.key === "ArrowUp") { e.preventDefault(); recall(-1); } else if (e.key === "ArrowDown") { e.preventDefault(); recall(1); } }} />
         <button className="primary" disabled={busy}>{busy ? "Running" : "Run"}</button>
       </form>
       <Notice>{bad}</Notice>
-      <details>
-        <summary>What it knows</summary>
-        <p className="dim">This isn't a full shell. Commands that change something ask first.</p>
-        <ul className="known">{help?.map((x) => <li key={x.command}><button type="button" className="link" onClick={() => { setLine(x.command); input.current?.focus(); }}>{x.command}</button><small>{x.what}</small></li>)}</ul>
-      </details>
       {results.length > 0 && (
         <>
           {results.map((r) => (
@@ -82,21 +77,32 @@ export function CommandLine({ hosts, ask }: { hosts: Host[]; ask: Ask }) {
           <button onClick={() => setResults([])}>Clear</button>
         </>
       )}
+      <h3>Common commands</h3>
+      <p className="dim">One click runs it. With NAME, type the name first. What changes something asks before. This isn't a full shell.</p>
+      <div className="groups">{groups.map((g) => (
+        <section key={g} aria-label={g} className="control"><h3>{g}</h3>{help!.filter((x) => x.group === g).map((x) => (
+          <button key={x.command} type="button" className="command" title={x.what} disabled={busy} onClick={() => {
+            if (x.command.includes("NAME")) { setLine(x.command.replace("NAME", "")); input.current?.focus(); } else { input.current?.scrollIntoView({ block: "center" }); void run(x.command); }
+          }}><code>{x.command}</code><small>{x.what}</small></button>))}</section>
+      ))}</div>
     </section>
   );
 }
 
 /** Address of the app's own page: its first port that the network can reach. */
-function pageOf(r: Running): string | undefined {
+export function pageOf(r: Running): string | undefined {
   if (!r.online || r.state !== "running" || r.project === "patfixit-fleet") return undefined;
   const port = r.kind === "service" ? /^\d+/.exec(r.ports)?.[0] : /(?:0\.0\.0\.0|\[::\]):(\d+)->\d+\/tcp/.exec(r.ports)?.[1];
   return port && `http${port === "443" || port.endsWith("443") ? "s" : ""}://${r.address}:${port}`;
 }
 
+const MANY = 100;  // more rows at once make a phone slow
+
 export function Everything({ rows, several, can, ask }: { rows: Running[]; several: boolean; can: Can; ask: Ask }) {
   const [search, setSearch] = useState("");
   const [troubled, setTroubled] = useState(false);
   const [server, setServer] = useState("");
+  const [whole, setWhole] = useState(false);
   const servers = [...new Map(rows.map((r) => [r.host_id, r.host]))];
   const found = useMemo(() => rows.filter((r) => (!troubled || rank(r) < 2 || !r.online) && (!server || r.host_id === Number(server))
     && `${r.name} ${r.product} ${r.image} ${r.host} ${r.customer} ${r.project}`.toLowerCase().includes(search.toLowerCase()))
@@ -111,14 +117,14 @@ export function Everything({ rows, several, can, ask }: { rows: Running[]; sever
         <label className="check"><input type="checkbox" checked={troubled} onChange={(e) => setTroubled(e.target.checked)} />Not running or unhealthy</label>
       </div>
       <p className="dim" role="status">{found.length} of {rows.length} {rows.length === 1 ? "app" : "apps"}</p>
-      <ul className="containers">{found.map((r) => <Row key={`${r.host_id} ${r.kind} ${r.name}`} r={r} can={can} ask={ask} />)}</ul>
+      <ul className="containers">{(whole ? found : found.slice(0, MANY)).map((r) => <Row key={`${r.host_id} ${r.kind} ${r.name}`} r={r} can={can} ask={ask} />)}</ul>
+      {!whole && found.length > MANY && <button onClick={() => setWhole(true)}>Show all {found.length}</button>}
     </>
   );
 }
 
 function Row({ r, can, ask }: { r: Running; can: Can; ask: Ask }) {
   const [logs, setLogs] = useState(false);
-  const [open, setOpen] = useState(false);
   const fleet = r.project === "patfixit-fleet";
   const control = r.control && r.online && !!can("container.start") && !fleet;
   const names = r.kind === "service" ? serviceActions(true) : r.state === "running" || r.state === "restarting" ? ["container.restart", "container.stop"] : ["container.start"];
@@ -126,11 +132,10 @@ function Row({ r, can, ask }: { r: Running; can: Can; ask: Ask }) {
   const page = pageOf(r);
   const local = r.kind === "container" && r.online && closed(r.ports) && !fleet;
   const share = local && control && r.app && !r.database && (can("app.share")?.since ?? 99) <= r.agent ? can("app.share") : undefined;
-  const more = control && r.app ? [...(r.database || local ? [] : ["app.unshare"]), "app.update", "app.remove"].map(can).filter((a): a is Action => !!a && a.since <= r.agent) : [];
   useEffect(() => { if (!r.online) setLogs(false); }, [r.online]);
   return (
     <li className={r.online ? "" : "old"}>
-      <div className="grow"><strong>{r.product || shown}</strong><small><a href={`#servers/${r.host_id}`}>{r.host}</a>, {r.product && `${shown}, `}{r.image || "outside Docker"}</small></div>
+      <div className="grow">{control ? <a href={`#command/app/${r.host_id}/${encodeURIComponent(r.name)}`}><strong>{r.product || shown}</strong></a> : <strong>{r.product || shown}</strong>}<small><a href={`#servers/${r.host_id}`}>{r.host}</a>, {r.product && `${shown}, `}{r.image || "outside Docker"}</small></div>
       {r.online ? <ContainerState c={r} /> : <span className="state bad">Server offline</span>}
       <small className="numbers">{r.kind === "service" ? `Port ${r.ports}` : <>{r.cpu !== null && `${r.cpu.toFixed(1)}% CPU`}{r.memory !== null && `, ${size(r.memory)}`}</>}</small>
       {(control || page) && (
@@ -140,17 +145,10 @@ function Row({ r, can, ask }: { r: Running; can: Can; ask: Ask }) {
           {control && names.map((n) => can(n) && <button key={n} aria-label={`${can(n)!.label} ${shown} on ${r.host}`}
             onClick={() => ask({ id: r.host_id, name: r.host, address: r.address }, n, r.name)}>{can(n)!.label.replace(" service", "")}</button>)}
           {control && r.agent >= 2 && <button aria-expanded={logs} aria-label={`Logs of ${shown} on ${r.host}`} onClick={() => setLogs(!logs)}>{logs ? "Hide logs" : "Logs"}</button>}
-          {(more.length > 0 || r.hint) && <button aria-expanded={open} aria-label={`More for ${shown} on ${r.host}`} onClick={() => setOpen(!open)}>{open ? "Less" : "More"}</button>}
+          {control && <a className="button" href={`#command/app/${r.host_id}/${encodeURIComponent(r.name)}`} aria-label={`Details of ${shown} on ${r.host}`}>Details</a>}
         </div>
       )}
       {local && <small className="wide">{r.database ? "Only this server can reach it, for safety." : "Only this server can open it so far."}</small>}
-      {open && (
-        <div className="more">
-          {r.hint && <p>{r.hint}</p>}
-          <div className="control">{more.map((a) => <button key={a.action} aria-label={`${a.label} ${r.app} on ${r.host}`} title={a.effect}
-            onClick={() => ask({ id: r.host_id, name: r.host, address: r.address }, a.action, r.app)}>{a.label}</button>)}</div>
-        </div>
-      )}
       {logs && <Said hostId={r.host_id} line={(n) => (r.kind === "service" ? `journalctl -u ${r.name} -n ${n}` : `docker logs --tail ${n} ${r.name}`)} long />}
     </li>
   );

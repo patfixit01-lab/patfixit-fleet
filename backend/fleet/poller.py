@@ -214,8 +214,13 @@ async def watch(t: Target) -> None:
             connection.abort()
 
 
+main_loop: asyncio.AbstractEventLoop | None = None  # where the connections in `live` belong
+
+
 async def supervise() -> None:
     """Starts and stops the watches, so that they follow the list of approved servers."""
+    global main_loop
+    main_loop = asyncio.get_running_loop()
     tasks: dict[int, tuple[Target, asyncio.Task[None]]] = {}
     try:
         while True:

@@ -3,6 +3,7 @@ import { api, type Customer, type Device, type Entry, type Host, type Me, type O
 import { adminApi } from "./fresh";
 import { Alerts } from "./alerts";
 import { Customers, Sees, type Seen } from "./customers";
+import { FixLink } from "./details";
 import { HostGrid } from "./servers";
 import { QuickActions } from "./several";
 import { TermixAddress } from "./ssh";
@@ -55,7 +56,7 @@ export function OverviewPage({ me }: { me: Me }) {
             {troubled.flatMap((h) => h.problems.map((p) => (
               <li key={`${h.id} ${p.text}`} className={`problem ${p.level}`}>
                 <a href={`#servers/${h.id}`}>{h.name}</a><span>{p.text}</span>
-                <a className="button" href={`#servers/${h.id}`} aria-label={`Look at ${h.name}: ${p.text}`}>{h.control ? "Fix" : "Open"}</a>
+                {p.action ? <FixLink hostId={h.id} problem={p} /> : <a className="button" href={`#servers/${h.id}`} aria-label={`Look at ${h.name}: ${p.text}`}>Open</a>}
               </li>
             )))}
           </ul>

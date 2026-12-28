@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { type Action, api, type AppList, type Host, type Me, type Operation, type Running } from "./api";
 import { Live, Question, Status } from "./control";
+import { AppPage, FixPage } from "./details";
 import { DiscoveryPanel } from "./discovery";
 import { useFreshCode } from "./fresh";
 import { type Ask, CommandLine, Everything } from "./running";
@@ -21,7 +22,8 @@ function whyNot(h: Host): string {
 }
 
 export function CommandCenter({ me, detail }: { me: Me; detail: string }) {
-  const [first, second] = detail.split("/");
+  const [first, second, third = ""] = detail.split("/");
+  const name = decodeURIComponent(third), inside = first === "app" || first === "fix";
   const tab: Tab = NAMES.includes(detail) ? "many" : first && first in TABS ? (first as Tab) : "apps";
   const { data: hosts, error } = useLoad<Host[]>("/hosts", 10);
   const { data: actions } = useLoad<Action[]>("/actions");
@@ -36,7 +38,8 @@ export function CommandCenter({ me, detail }: { me: Me; detail: string }) {
   const started = useCallback((id: string) => { setAsked(undefined); setShown(id); }, []);
   const reload = running.reload;
   // The server reads its containers again right after an action. That takes a moment.
-  const ended = useCallback(() => { setTimeout(() => void reload(true), 3000); }, [reload]);
+  const [round, setRound] = useState(0);
+  const ended = useCallback(() => { setRound((n) => n + 1); setTimeout(() => void reload(true), 3000); }, [reload]);
   const ready = hosts?.filter(usable) ?? [];
   const others = hosts?.filter((h) => !usable(h)) ?? [];
   const tabs = (Object.keys(TABS) as Tab[]).filter((t) => t !== "install" || !actions || can("app.deploy"));
@@ -45,16 +48,18 @@ export function CommandCenter({ me, detail }: { me: Me; detail: string }) {
     <>
       <h1>Command center</h1>
       <nav className="tabs" aria-label="Command center">{tabs.map((t) =>
-        <a key={t} href={`#command/${t}`} aria-current={t === tab ? "page" : undefined}>{TABS[t]}</a>)}</nav>
+        <a key={t} href={`#command/${t}`} aria-current={t === tab && !inside ? "page" : undefined}>{TABS[t]}</a>)}</nav>
       <Notice>{error || running.error}</Notice>
-      {others.length > 0 && tab !== "manage" && (
+      {others.length > 0 && tab !== "manage" && !inside && (
         <details className="notice warn"><summary>{others.length} of {hosts!.length} {hosts!.length === 1 ? "server" : "servers"} can't be controlled now</summary>
           <ul>{others.map((h) => <li key={h.id}><a href={h.status === "waiting" ? "#servers" : `#servers/${h.id}`}>{h.name}</a> {whyNot(h)}</li>)}</ul>
         </details>
       )}
       {asked && <Question {...asked} close={() => setAsked(undefined)} started={started} />}
       {shown && tab !== "manage" && <Live key={shown} id={shown} jump close={() => setShown(undefined)} ended={ended} />}
-      {tab === "apps" && running.data && (running.data.length || hosts?.length
+      {first === "app" && running.data && <AppPage key={detail} hostId={Number(second)} name={name} row={running.data.find((r) => r.host_id === Number(second) && r.name === name)} can={can} ask={ask} done={round} />}
+      {first === "fix" && actions && <FixPage key={detail} hostId={Number(second)} problemKey={name} can={can} />}
+      {tab === "apps" && !inside && running.data && (running.data.length || hosts?.length
         ? <Everything rows={running.data} several={(hosts?.length ?? 0) > 1} can={can} ask={ask} /> : none)}
       {tab === "install" && hosts && <Install hosts={ready.filter((h) => h.platform !== "windows")} none={none} />}
       {tab === "manage" && hosts && <Manage hosts={hosts} chosen={Number(second)} me={me} />}
@@ -124,7 +129,7 @@ function Catalog({ host }: { host: Host }) {
                 <li key={a.name}><label className={a.deployed ? "in" : ""}>
                   <input type="checkbox" disabled={a.deployed} checked={a.deployed || picked.includes(a.name)}
                     onChange={(e) => setPicked((p) => (e.target.checked ? [...p, a.name] : p.filter((x) => x !== a.name)))} />
-                  <span><strong>{a.name}</strong><small>{a.description}</small>{a.deployed && <small className="state good">Installed</small>}</span></label></li>
+                  <span><strong>{a.name}</strong><small>{a.description}</small>{a.deployed && <small><span className="state good">Installed</span> <a href={`#command/app/${host.id}/patfixit_${a.name}`}>Details</a></small>}</span></label></li>
               ))}</ul></section>
           ))}
           <div className="bottom">{field}</div>

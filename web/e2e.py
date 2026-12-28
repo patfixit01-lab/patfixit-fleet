@@ -166,6 +166,46 @@ def several_apps(page):
     page.locator(".host").click()
 
 
+def details_and_fix(page):
+    """Everything about one container on one page. Then a container that broke is restarted, and Fleet says that it is fixed."""
+    page.get_by_role("link", name="Command center").click()
+    page.locator(".containers > li", has_text="patfixit_dozzle,").get_by_role("link", name="Details").click()
+    expect(page.get_by_role("heading", name="Dozzle")).to_be_visible()
+    try:
+        expect(page.locator(".facts")).to_contain_text("Running for", timeout=30000)
+    except AssertionError:
+        print("PAGE", page.locator("main").inner_text())
+        ask = '{"do": "container", "target": "patfixit_dozzle", "lines": 5}'
+        r = subprocess.run(f"time (echo '{ask}' | sudo /usr/local/lib/patfixit-fleet/act)", shell=True, text=True,
+                           executable="/bin/bash", capture_output=True)
+        print("SERVER", r.stdout, r.stderr)
+        raise
+    expect(page.locator(".logs pre")).to_contain_text("20")  # log lines with a time
+    for tab, text in (("System", "ActiveState: active"), ("What happened", "start"), ("Processes", "dozzle")):
+        page.get_by_role("tab", name=tab).click()
+        expect(page.locator(".logs")).to_contain_text(text)
+        no_sideways_scroll(page, f"27-details-{tab.split()[-1].lower()}")
+    act(page, "Remove", "Remove", seconds=120)
+    expect(page.get_by_text("isn't on the server any more")).to_be_visible(timeout=60000)
+    once = "[ -e /tmp/x ] || { touch /tmp/x; echo broken; exit 3; }; echo good again; sleep 900"
+    subprocess.run(["sudo", "docker", "run", "-d", "--name", "fleet-broken", "alpine", "sh", "-c", once], check=True)
+    page.get_by_role("link", name="Overview").click()
+    page.get_by_role("link", name="Fix: Container fleet-broken").click(timeout=90000)
+    page.get_by_role("button", name="Fix it").click()
+    confirm_it(page, "Restart")
+    expect(page.locator(".notice.good")).to_contain_text("Fixed.", timeout=120000)
+    expect(page.locator(".logs pre")).to_contain_text("good again", timeout=30000)
+    no_sideways_scroll(page, "28-fixed")
+    subprocess.run(["sudo", "docker", "rm", "-f", "fleet-broken"], check=True)
+    page.get_by_role("link", name="Command center").click()
+    page.get_by_role("link", name="Command line", exact=True).click()
+    page.get_by_role("button", name="ss -tulpn").click()
+    expect(page.locator(".console article").first).to_contain_text("LISTEN", timeout=30000)
+    no_sideways_scroll(page, "29-commands")
+    page.get_by_role("link", name="Servers", exact=True).click()
+    page.locator(".host").click()
+
+
 def discovery(page):
     """The app from before is known, stopped and started again: a change, a check that starts by itself, and the review."""
     page.get_by_role("link", name="Command center").click()
@@ -281,6 +321,7 @@ def customers(page):
     answer_if_asked(page)
     expect(page.locator(".sees summary")).to_have_text("Sees: nothing yet")
     page.get_by_label("Acme", exact=True).click()
+    answer_if_asked(page)
     expect(page.locator(".sees summary")).to_have_text("Sees: Acme")
     no_sideways_scroll(page, "22-customers")
 
@@ -326,6 +367,7 @@ def connect_this_machine(desk, phone):
         control_this_machine(desk)
     if "--docker" in sys.argv:
         several_apps(desk)
+        details_and_fix(desk)
         discovery(desk)
     lose_and_find_again(desk)
     desk.get_by_role("link", name="Overview").click()

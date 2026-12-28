@@ -21,7 +21,7 @@ Last change: 27 December 2026, version 0.5.
 
 | Test | Covers |
 |---|---|
-| Backend tests on a real PostgreSQL, 380 of them | Login, roles, joining, hostile and strange input, a dead server, a changed host key, lost connections, customers, tokens, alerts, upgrade and downgrade of the database |
+| Backend tests on a real PostgreSQL, 392 of them | Login, roles, joining, hostile and strange input, a dead server, a changed host key, lost connections, customers, tokens, alerts, upgrade and downgrade of the database |
 | Linting, types, shell check, known flaws in packages | Each push |
 | Installation on fresh Ubuntu 22.04, 24.04 and 26.04 machines | Install, update, backup, restore, uninstall |
 | Chrome on those machines, desktop and phone size | Join a server, install an app with the real `patfixit.sh`, logs, restart, stop, start, check-up, remove, command center, command line, an app outside Docker, services, SSH lost and back |
