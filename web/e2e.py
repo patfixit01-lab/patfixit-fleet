@@ -181,7 +181,7 @@ def discovery(page):
     no_sideways_scroll(page, "18-changes")
     page.get_by_role("link", name="Integrations").click()
     app = page.locator(".containers > li", has_text="fleet-found")
-    expect(app.locator(".state")).to_have_text("Answers", timeout=30000)
+    expect(app.locator(".state")).to_have_text("Answers", timeout=100000)  # a round is a minute
     no_sideways_scroll(page, "19-integrations")
     page.get_by_role("link", name="Inventory").click()
     expect(page.locator(".list li", has_text="fleet-test-app").first).to_be_visible(timeout=30000)
