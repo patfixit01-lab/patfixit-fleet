@@ -17,7 +17,7 @@ services:
     ports:
       - "${FLEET_ADDRESS:?run install.sh}:7777:7777"
     environment:
-      FLEET_ALLOWED_HOSTS: ${FLEET_ADDRESS}
+      FLEET_ALLOWED_HOSTS: ${FLEET_ADDRESS},${FLEET_HOSTNAME:-} # the address stays first: servers join with it
       FLEET_DB_PASSWORD_FILE: /run/secrets/db_password
       FLEET_MASTER_KEY_FILE: /run/secrets/master_key
     secrets: [db_password, master_key, tls_cert, tls_key]

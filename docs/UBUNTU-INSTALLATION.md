@@ -23,7 +23,7 @@ Running it again is safe. It then works as an update and makes a backup first.
 
 | Place | Content |
 |---|---|
-| `/opt/patfixit-fleet/fleet.env` | Address and version |
+| `/opt/patfixit-fleet/fleet.env` | Address, hostname and version |
 | `/opt/patfixit-fleet/secrets/` | Database password, master key, certificate keys. Only for root |
 | `/opt/patfixit-fleet/ca.crt` | Certificate authority for your devices. Not secret |
 | `/opt/patfixit-fleet/backups/` | Backups and their checksums |
@@ -101,6 +101,29 @@ sudo ./install.sh install --address NEW-ADDRESS
 
 This makes a new certificate authority, so every device has to trust it again.
 
+## Behind a reverse proxy
+
+This is optional. Fleet refuses names it doesn't know, so tell it the name first:
+
+```bash
+sudo ./install.sh install --hostname fleet.example.com
+```
+
+Fleet still answers on its address as well. Updates keep the name. `--hostname none` removes it.
+
+In Nginx Proxy Manager, make the access list first, then the proxy host:
+
+| Setting | Value |
+|---|---|
+| Access list | Allow only your own network and VPN, for example `192.168.1.0/24` |
+| Scheme | `https`. With `http`, the page shows 502 |
+| Forward to | Fleet's address, port `7777` |
+| SSL | A certificate for the name, and Force SSL |
+
+- **Never leave out the access list.** When your router forwards port 443 to the proxy, the name is open to the internet. Test it with a phone on mobile data: it has to show 403.
+- Another proxy has to pass on the `Host` header unchanged. Nginx Proxy Manager does.
+- Fleet sees the proxy's address, not yours. It is in the audit log, and everyone who comes this way shares one limit: 20 failed logins mean 15 minutes of waiting.
+
 ## Uninstall
 
 ```bash
@@ -120,4 +143,6 @@ Docker stays installed in both cases.
 | "Building Fleet failed" | Needs internet access to Docker Hub, npm and PyPI. See the log |
 | "Starting Fleet failed" | `sudo ./install.sh logs` |
 | Opens on the server, but not from your computer | A firewall in between. Docker opens its ports past `ufw`, so `ufw` is rarely the reason |
+| "This address is not set up for Fleet" (421) | You opened a name that Fleet doesn't know. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
+| 502 behind a reverse proxy | Set the scheme to `https` in the proxy |
 | Locked out | `sudo ./install.sh reset-user NAME` |

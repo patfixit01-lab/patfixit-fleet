@@ -12,7 +12,7 @@ SECRETS=$DIR/secrets
 BACKUPS=$DIR/backups
 LOG=/var/log/patfixit-fleet.log
 KEEP=$DIR/previous  # settings and certificates from before an update, only while it runs
-YES=false; ADDRESS=""; ANY_OS=false; DELETE_DATA=false; RESTORE=""
+YES=false; ADDRESS=""; NAME=""; ANY_OS=false; DELETE_DATA=false; RESTORE=""
 STOPPED=false; WAS_RUNNING=false; OLD_VERSION=""
 
 
@@ -41,15 +41,20 @@ fleet()   { compose exec -T app python -m fleet.cli "$@" </dev/null; }
 running() { [[ $'\n'$(compose ps --status running --services 2>/dev/null)$'\n' == *$'\n'"$1"$'\n'* ]]; }
 installed() { [[ -f $ENV_FILE ]]; }
 need_install() { installed || die "Fleet is not installed here. Run: sudo ./install.sh install"; load; }
-load() {  # reads the two values we wrote; the file is never run as code
+load() {  # reads the values we wrote; the file is never run as code
     ADDRESS=$(sed -n 's/^FLEET_ADDRESS=//p' "$ENV_FILE")
     [[ -n $ADDRESS ]] || die "$ENV_FILE has no FLEET_ADDRESS"
+    [[ -n $NAME ]] || NAME=$(sed -n 's/^FLEET_HOSTNAME=//p' "$ENV_FILE")  # --hostname goes first
     export FLEET_DIR=$DIR
 }
 
 valid_ip() {
     local o; [[ $1 =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
     for o in ${1//./ }; do [[ $o == 0 || $o != 0* ]] && (( o <= 255 )) || return 1; done
+}
+valid_name() {  # a full name such as fleet.example.com: no address, port, https:// or *
+    local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+    (( ${#1} <= 253 )) && [[ $1 =~ ^($label\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$ ]]
 }
 private_ip() {  # private networks, and 100.64.0.0/10, which VPNs such as Tailscale use
     [[ $1 =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.) ]]
@@ -165,7 +170,8 @@ CNF
 write_env() {
     local version; version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$SRC/backend/fleet/__init__.py")
     [[ -n $version ]] || die "Can't read the version"
-    printf '# Written by install.sh\nFLEET_ADDRESS=%s\nFLEET_VERSION=%s\nFLEET_DIR=%s\n' "$ADDRESS" "$version" "$DIR" > "$ENV_FILE.new"
+    [[ $NAME != none ]] || NAME=""
+    printf '# Written by install.sh\nFLEET_ADDRESS=%s\nFLEET_HOSTNAME=%s\nFLEET_VERSION=%s\nFLEET_DIR=%s\n' "$ADDRESS" "$NAME" "$version" "$DIR" > "$ENV_FILE.new"
     mv "$ENV_FILE.new" "$ENV_FILE"; export FLEET_DIR=$DIR
 }
 
@@ -285,6 +291,7 @@ cmd_install() {
     check_system
     choose_address
     say "Will use: https://$ADDRESS:$PORT, files in $DIR, one Docker project named patfixit-fleet"
+    [[ -z $NAME || $NAME == none ]] || say "Will also answer to $NAME, for a reverse proxy. Let only your own network or VPN use that name."
     say "Will not change: firewall, SSH, router, or any other container"
     if [[ $update == true && $ADDRESS != "$(sed -n 's/^FLEET_ADDRESS=//p' "$ENV_FILE")" ]]; then
         say "THE ADDRESS CHANGES. Every device has to trust a new certificate, and every server has to be connected again."
@@ -327,6 +334,7 @@ cmd_status() {
     need_install
     compose ps --format 'table {{.Service}}\t{{.Status}}'
     say "Address:     https://$ADDRESS:$PORT"
+    [[ -z $NAME ]] || say "Hostname:    $NAME, through your reverse proxy"
     say "Certificate: until $(openssl x509 -in "$SECRETS/tls.crt" -noout -enddate | cut -d= -f2)"
     say "Last backup: $(find "$BACKUPS" -name '*.dump' -printf '%f\n' | sort | tail -1 | grep . || echo none)"
     if scheduled; then
@@ -484,6 +492,7 @@ PatFixIt Fleet
 
 Options:
   --address IP       address to listen on (default: this server's own)
+  --hostname NAME    with install: also answer to this name, for a reverse proxy. Updates keep it; "none" removes it
   --restore FILE     with install: use the data in this backup. For going to another version and its data at once
   --yes              don't ask (never enough to delete data)
   --any-os           try on something other than Ubuntu 22.04, 24.04 or 26.04
@@ -499,6 +508,8 @@ main() {
             --any-os) ANY_OS=true ;;
             --delete-data) DELETE_DATA=true ;;
             --address) ADDRESS=${2:-}; [[ -n $ADDRESS ]] || { echo "--address needs an address" >&2; exit 2; }; shift ;;
+            --hostname) NAME=${2:-}; NAME=${NAME,,}
+                [[ $NAME == none ]] || valid_name "$NAME" || { echo "--hostname needs a full name such as fleet.example.com, without https:// or a port, or none" >&2; exit 2; }; shift ;;
             --restore) RESTORE=${2:-}; [[ -n $RESTORE ]] || { echo "--restore needs a file" >&2; exit 2; }; shift ;;
             -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
             *) if [[ -z $cmd ]]; then cmd=$1; else args+=("$1"); fi ;;

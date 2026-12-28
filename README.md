@@ -198,6 +198,7 @@ Run them in `~/patfixit-fleet`:
 | `sudo ./install.sh restore FILE` | Put a backup back, also one from an older version. Backs up the current state first |
 | `sudo ./install.sh reset-user NAME` | New password when someone is locked out |
 | `git pull && sudo ./install.sh install` | Update. Makes a backup first, and goes back by itself when it fails |
+| `sudo ./install.sh install --hostname NAME` | Also answer to a name, for a [reverse proxy](docs/UBUNTU-INSTALLATION.md#behind-a-reverse-proxy) |
 | `sudo ./install.sh uninstall` | Remove Fleet, **keep** the data |
 
 **Switch on nightly backups with a copy on another machine** ([how](docs/BACKUPS.md)), and keep `/opt/patfixit-fleet/secrets/master_key` in a different place. Without that key, a restored Fleet can't read the one-time code setups.

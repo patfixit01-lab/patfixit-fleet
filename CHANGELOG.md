@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: a hostname
+
+### Added
+- **Fleet behind your own reverse proxy,** such as Nginx Proxy Manager: `sudo ./install.sh install --hostname fleet.example.com`. Until now Fleet answered every name with "This address is not set up for Fleet" (421). Updates keep the name, and `--hostname none` removes it. [How to set it up](docs/UBUNTU-INSTALLATION.md#behind-a-reverse-proxy)
+
 ## Unreleased: several at once
 
 ### Added

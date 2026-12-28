@@ -15,6 +15,10 @@ step "Refused before anything is changed"
 refuses sudo ./install.sh install --yes --address 8.8.8.8
 refuses sudo ./install.sh install --yes --address 192.168.255.254
 
+for name in "" fleet https://fleet.example.com fleet.example.com:7777 192.0.2.10 '*.example.com' 'a.example.com,evil.example'; do
+    refuses sudo ./install.sh install --yes --hostname "$name"
+done
+
 step "A no stops it"
 code=0; echo n | sudo ./install.sh install || code=$?
 [[ $code == 3 ]] || fail "exit code $code instead of 3"
@@ -86,6 +90,18 @@ sudo ./install.sh install --yes | tee /tmp/again.txt
 [[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "accounts are gone"
 (( $(sudo find $DIR/backups -name '*.dump' | wc -l) == backups + 1 )) || fail "no backup before the update"
 grep -q "Setup code" /tmp/again.txt && fail "a setup code although there is an admin"
+
+step "A hostname for a reverse proxy: updates keep it, none removes it"
+answer() { curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --cacert /tmp/ca.crt -H "Host: $1" "$url/readyz"; }
+[[ $(answer fleet.example.com) == 421 ]] || fail "answers to a name nobody chose"
+sudo ./install.sh install --yes --hostname Fleet.Example.com
+[[ $(answer fleet.example.com) == 200 && $(answer "$ip:7777") == 200 && $(answer evil.example) == 421 ]] || fail "wrong names are answered"
+[[ $(sudo ./install.sh status) == *fleet.example.com* ]] || fail "status doesn't show the name"
+sudo ./install.sh install --yes > /dev/null
+[[ $(answer fleet.example.com) == 200 ]] || fail "an update lost the name"
+sudo ./install.sh install --yes --hostname none > /dev/null
+[[ $(answer fleet.example.com) == 421 && $(answer "$ip:7777") == 200 ]] || fail "the name was not removed"
+[[ $(sums) == "$old" ]] || fail "keys or certificates changed"
 
 step "Restore a backup from before a change of the database"
 dc() { sudo docker compose --env-file $DIR/fleet.env -f deploy/docker-compose.yml "$@"; }
