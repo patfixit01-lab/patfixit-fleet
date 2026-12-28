@@ -38,7 +38,7 @@ The server has this list itself (`/usr/local/lib/patfixit-fleet/act`) and checks
 | Install or remove an app, open an app to the network or close it again, install system updates, clean up images, restart or switch off the server | admin | Yes |
 
 - **Nothing runs twice.** Each action has a random number, and the server refuses to start a number again.
-- **One at a time** for each server. It goes on when the connection or Fleet is lost, and Fleet finds the result afterwards. Without an answer the result is "not known", never "done".
+- **One at a time** for each server. The next one waits, at most 6 hours, and can be cancelled. Restarting a server and switching it off never wait. It goes on when the connection or Fleet is lost, and Fleet finds the result afterwards. Without an answer the result is "not known", never "done".
 - **Several apps** can be installed in one go, one after the other. One that fails doesn't stop the rest, and those that wait can be cancelled.
 - **Open to the network:** some apps (Portainer, Termix, Dozzle, Nginx Proxy Manager's admin page and others) listen on their server only, because they can control it or have no password. An admin can open each one. Fleet then writes `docker-compose.override.yml` next to the app, which survives updates, and never touches such a file that you wrote yourself. Databases can't be opened.
 - **The details of a container** never include environment variables or the arguments of processes, because both can hold passwords. Logs can hold private things, so viewers don't see this page, and opening it is in the audit log.

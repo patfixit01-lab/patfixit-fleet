@@ -37,7 +37,7 @@ export interface Unit { name: string; description: string; active: string; sub: 
 /** A container, or an app outside Docker, on any server. */
 export interface Running extends Container {
   kind: "container" | "service"; host_id: number; host: string; address: string; customer: string; control: boolean; online: boolean; agent: number; platform: "linux" | "windows";
-  product: string; app: string; hint: string; database: boolean;  // app: its name in the catalog of patfixit.sh
+  product: string; app: string; hint: string; notes: string; database: boolean;  // app: its name in the catalog of patfixit.sh
 }
 export type Said = { kind: "output"; text: string; exit: number | null } | { kind: "action"; action: string; target: string; label: string };
 export interface HostDetails extends Host { containers: Container[]; services: Service[]; containers_at: string | null; ssh: { termix: string; port: number; desktop: string } }
@@ -46,7 +46,9 @@ export interface Operation {
   id: string; host_id: number; host: string; action: string; label: string; target: string; by: string;
   status: "queued" | "running" | "succeeded" | "failed" | "unknown"; note: string; batch: string; created_at: string; finished_at: string | null; output?: string;
 }
-export interface AppList { engine: string; apps: { name: string; category: string; description: string; deployed: boolean; port: number | null; hint: string; database: boolean }[] }
+/** Several apps in one request: each one was started, or says why not. */
+export type Answered = Operation | { host_id: number; target: string; error: string };
+export interface AppList { engine: string; apps: { name: string; category: string; description: string; deployed: boolean; port: number | null; hint: string; notes: string; database: boolean }[] }
 export interface Discovery {
   policy: { enabled: boolean; minutes: number; onboarding: "ask" | "auto"; notify: boolean; exclude: string[] };
   at: string | null; errors: Record<string, string>; scanning: boolean; counts: Record<string, number>; modules: string[];

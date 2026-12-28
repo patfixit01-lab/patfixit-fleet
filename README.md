@@ -219,7 +219,9 @@ Run them in `~/patfixit-fleet`:
 | "Fleet's program there is older" | [Connect it again](#already-connected-with-an-older-version) |
 | A server is missing in the command center | The box at the top of that page says why |
 | "Belongs to another server that is connected already" | Two servers have used one address. Remove the old one in Fleet, then connect the new one |
-| "Another action is still running" | One at a time for each server. Wait, or look under Activity |
+| "Waits until the actions before it are done" | One at a time for each server. It starts by itself, within 6 hours, or press Cancel |
+| "Waits: Someone changes apps with patfixit.sh in a terminal" | It starts by itself when that is done |
+| "Another action is still running" | Restarting a server and switching it off never wait. Try again when the server has nothing to do |
 | The one-time code is always wrong | Check the clock: `timedatectl` on the server must say it is synchronized |
 | Installation failed | The last lines are on the screen, everything is in `/var/log/patfixit-fleet.log` |
 

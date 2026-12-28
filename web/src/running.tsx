@@ -1,6 +1,7 @@
 /** Two tabs of the command center: the command line, and everything that runs on all servers. */
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { type Action, api, type Host, type Running, type Said as Answer } from "./api";
+import { canBeChosen, ChosenBar, keyOf } from "./chosen";
 import { closed, Said, serviceActions } from "./control";
 import { ContainerState, rank } from "./servers";
 import { message, Notice, size, useLoad } from "./ui";
@@ -103,6 +104,7 @@ export function Everything({ rows, several, can, ask }: { rows: Running[]; sever
   const [troubled, setTroubled] = useState(false);
   const [server, setServer] = useState("");
   const [whole, setWhole] = useState(false);
+  const [chosen, setChosen] = useState<string[]>([]);
   const servers = [...new Map(rows.map((r) => [r.host_id, r.host]))];
   const found = useMemo(() => rows.filter((r) => (!troubled || rank(r) < 2 || !r.online) && (!server || r.host_id === Number(server))
     && `${r.name} ${r.product} ${r.image} ${r.host} ${r.customer} ${r.project}`.toLowerCase().includes(search.toLowerCase()))
@@ -117,13 +119,16 @@ export function Everything({ rows, several, can, ask }: { rows: Running[]; sever
         <label className="check"><input type="checkbox" checked={troubled} onChange={(e) => setTroubled(e.target.checked)} />Not running or unhealthy</label>
       </div>
       <p className="dim" role="status">{found.length} of {rows.length} {rows.length === 1 ? "app" : "apps"}</p>
-      <ul className="containers">{(whole ? found : found.slice(0, MANY)).map((r) => <Row key={`${r.host_id} ${r.kind} ${r.name}`} r={r} can={can} ask={ask} />)}</ul>
+      {chosen.length > 0 && <ChosenBar rows={rows.filter((r) => chosen.includes(keyOf(r)) && canBeChosen(r, can))} can={can} clear={() => setChosen([])}
+        all={() => setChosen((c) => [...new Set([...c, ...found.filter((r) => canBeChosen(r, can)).map(keyOf)])])} />}
+      <ul className="containers">{(whole ? found : found.slice(0, MANY)).map((r) => <Row key={keyOf(r)} r={r} can={can} ask={ask} chosen={chosen.includes(keyOf(r))}
+        choose={(on) => setChosen((c) => (on ? [...c, keyOf(r)] : c.filter((k) => k !== keyOf(r))))} />)}</ul>
       {!whole && found.length > MANY && <button onClick={() => setWhole(true)}>Show all {found.length}</button>}
     </>
   );
 }
 
-function Row({ r, can, ask }: { r: Running; can: Can; ask: Ask }) {
+function Row({ r, can, ask, chosen, choose }: { r: Running; can: Can; ask: Ask; chosen: boolean; choose: (on: boolean) => void }) {
   const [logs, setLogs] = useState(false);
   const fleet = r.project === "patfixit-fleet";
   const control = r.control && r.online && !!can("container.start") && !fleet;
@@ -135,7 +140,8 @@ function Row({ r, can, ask }: { r: Running; can: Can; ask: Ask }) {
   useEffect(() => { if (!r.online) setLogs(false); }, [r.online]);
   return (
     <li className={r.online ? "" : "old"}>
-      <div className="grow">{control ? <a href={`#command/app/${r.host_id}/${encodeURIComponent(r.name)}`}><strong>{r.product || shown}</strong></a> : <strong>{r.product || shown}</strong>}<small><a href={`#servers/${r.host_id}`}>{r.host}</a>, {r.product && `${shown}, `}{r.image || "outside Docker"}</small></div>
+      <div className="grow">{canBeChosen(r, can) && <input type="checkbox" className="choose" aria-label={`Choose ${shown} on ${r.host}`} checked={chosen} onChange={(e) => choose(e.target.checked)} />}
+        {control ? <a href={`#command/app/${r.host_id}/${encodeURIComponent(r.name)}`}><strong>{r.product || shown}</strong></a> : <strong>{r.product || shown}</strong>}<small><a href={`#servers/${r.host_id}`}>{r.host}</a>, {r.product && `${shown}, `}{r.image || "outside Docker"}</small></div>
       {r.online ? <ContainerState c={r} /> : <span className="state bad">Server offline</span>}
       <small className="numbers">{r.kind === "service" ? `Port ${r.ports}` : <>{r.cpu !== null && `${r.cpu.toFixed(1)}% CPU`}{r.memory !== null && `, ${size(r.memory)}`}</>}</small>
       {(control || page) && (

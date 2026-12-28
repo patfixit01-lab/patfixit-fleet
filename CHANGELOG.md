@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased: several at once
+
+### Added
+- **Several apps with one click.** Choose apps in the list of all apps, also on several servers, then restart, start, stop or update them. Each one shows how it went.
+- **Install on several servers at once.** An app that a server has already is left out there.
+- **Actions wait in line.** When a server is busy, the next action waits and starts by itself, also when someone works with `patfixit.sh` in a terminal there. It can be cancelled, and is given up after 6 hours. Restarting a server and switching it off never wait.
+- **Try again** on an action that failed, with the same question and the same checks.
+- **What's new:** a link to the release notes of each of the 36 apps, next to Update and Install.
+- **A long download says how far it is**, every 10 seconds, instead of nothing for minutes.
+- API: `POST /operations/list`.
+
+### Changed
+- `POST /hosts/ID/operations` and `/install` answer `queued` where they said `busy` before.
+- **Run "Add server" again on each server with control** for the progress of downloads and for waiting on a terminal. Everything else works without it.
+
+### Not tested
+- Two real servers at once. This was tested with fake ones.
+
 ## Unreleased: details, fixes and speed
 
 ### Added
