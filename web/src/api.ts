@@ -11,7 +11,12 @@ export interface Overview {
   servers: { total: number; online: number; containers_running: number | null; containers_total: number | null;
     problems: number | null; waiting: number | null };
 }
-export interface Problem { level: "critical" | "warning" | "info"; text: string }
+export interface Problem { level: "critical" | "warning" | "info"; text: string; key: string; action?: string; target?: string }  // action: what can solve it
+export interface Report {
+  state: string; error: string; exit_code: number; oom: boolean; started_at: string; finished_at: string; created_at: string; image: string; restarts: number; policy: string;
+  memory_limit: number; health: string; failing: number; checks: { at: string; exit: number; text: string }[]; ports: string[]; unit: string;
+  scope: Record<string, string>; engine: Record<string, string>; journal: string; events: string; processes: string; logs: string;
+}
 export interface System {
   hostname: string; os: string; kernel: string; arch: string; model: string; uptime: number; cores: number; load: number;
   cpu: number | null; memory: number | null; memory_total: number; memory_used: number; swap_total: number; swap_used: number;
@@ -24,7 +29,7 @@ export interface Host {
   containers_running: number | null; fingerprint?: string; created_at?: string;
 }
 export interface Container {
-  name: string; image: string; state: string; health: string; restarts: number; started_at: string; exit_code: number;
+  name: string; image: string; state: string; health: string; restarts: number; exit_code: number;
   project: string; ports: string; cpu: number | null; memory: number | null;
 }
 export interface Service { name: string; description: string; ports: number[] }
@@ -35,7 +40,7 @@ export interface Running extends Container {
   product: string; app: string; hint: string; database: boolean;  // app: its name in the catalog of patfixit.sh
 }
 export type Said = { kind: "output"; text: string; exit: number | null } | { kind: "action"; action: string; target: string; label: string };
-export interface HostDetails extends Host { containers: Container[]; services: Service[]; containers_at: string | null; history: (number | null)[][]; ssh: { termix: string; port: number; desktop: string } }
+export interface HostDetails extends Host { containers: Container[]; services: Service[]; containers_at: string | null; ssh: { termix: string; port: number; desktop: string } }
 export interface Action { action: string; label: string; target: "" | "container" | "app" | "service"; code: boolean; effect: string; windows: boolean; since: number }
 export interface Operation {
   id: string; host_id: number; host: string; action: string; label: string; target: string; by: string;

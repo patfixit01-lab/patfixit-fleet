@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__, alerts, console, customers, discovery, operations, poller, servers, tokens
 from .api import router
@@ -117,6 +118,21 @@ def readyz() -> JSONResponse:
     return JSONResponse({"status": "ready", "version": __version__})
 
 
+class Pack:
+    """Compresses the few answers that grow with the number of servers. Not all of them: an answer with a secret in it,
+    such as the one after a login, must not be compressed together with text from outside."""
+    PATHS = frozenset(f"/api/v1/{x}" for x in ("hosts", "running", "inventory", "integrations", "operations"))
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.plain, self.packed = app, GZipMiddleware(app, minimum_size=2000, compresslevel=4)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        large = scope["type"] == "http" and scope["method"] == "GET" and (
+            scope["path"] in self.PATHS or scope["path"].endswith(("/report", "/history")))
+        await (self.packed if large else self.plain)(scope, receive, send)
+
+
+app.add_middleware(Pack)
 app.include_router(router)
 app.include_router(servers.router)
 app.include_router(customers.router)

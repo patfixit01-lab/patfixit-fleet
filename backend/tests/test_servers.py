@@ -28,7 +28,7 @@ def public(key):
 def report(**change):
     return {"hostname": "pi", "os": "Debian", "kernel": "6.1", "arch": "aarch64", "uptime": 100, "cores": 4,
             "cpu_total": 1000, "cpu_idle": 900, "load": 0.5, "memory_total": 1000, "memory_used": 250,
-            "v": 4, "disks": [{"mount": "/", "total": 1000, "used": 400, "free": 400}], "net_rx": 0, "net_tx": 0
+            "v": 5, "disks": [{"mount": "/", "total": 1000, "used": 400, "free": 400}], "net_rx": 0, "net_tx": 0
             } | change
 
 
@@ -309,7 +309,7 @@ def test_watching_good_dead_and_changed_servers_together(admin, join, db, monkey
     asyncio.run(go())
     ok, dead, changed = admin.call("GET", "/hosts").json()
     assert ok["online"] and ok["system"]["cpu"] == 50.0
-    assert [p["text"] for p in ok["problems"]] == ["Container bad is unhealthy", "Failed: nginx.service"]
+    assert [p["text"] for p in ok["problems"]] == ["Container bad is unhealthy", "Service nginx failed"]
     assert (ok["containers_running"], ok["containers_total"]) == (2, 2)
     assert not dead["online"] and "No answer" in dead["problems"][0]["text"]
     assert changed["status"] == "blocked" and "host key changed" in changed["problems"][0]["text"]
@@ -317,7 +317,7 @@ def test_watching_good_dead_and_changed_servers_together(admin, join, db, monkey
     o = admin.call("GET", "/overview").json()["servers"]
     assert (o["total"], o["online"], o["containers_total"], o["problems"]) == (3, 1, 2, 4)
     assert db.scalar(select(Metric.cpu)) == 50.0
-    assert len(admin.call("GET", "/hosts/1").json()["history"]) >= 1
+    assert len(admin.call("GET", "/hosts/1/history").json()) >= 1
 
 
 def test_old_data_is_shown_as_offline(admin, join, db):

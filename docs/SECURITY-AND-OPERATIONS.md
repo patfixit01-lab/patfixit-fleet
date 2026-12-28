@@ -41,6 +41,8 @@ The server has this list itself (`/usr/local/lib/patfixit-fleet/act`) and checks
 - **One at a time** for each server. It goes on when the connection or Fleet is lost, and Fleet finds the result afterwards. Without an answer the result is "not known", never "done".
 - **Several apps** can be installed in one go, one after the other. One that fails doesn't stop the rest, and those that wait can be cancelled.
 - **Open to the network:** some apps (Portainer, Termix, Dozzle, Nginx Proxy Manager's admin page and others) listen on their server only, because they can control it or have no password. An admin can open each one. Fleet then writes `docker-compose.override.yml` next to the app, which survives updates, and never touches such a file that you wrote yourself. Databases can't be opened.
+- **The details of a container** never include environment variables or the arguments of processes, because both can hold passwords. Logs can hold private things, so viewers don't see this page, and opening it is in the audit log.
+- **Fix** starts one action of this list, with the same rights and codes. "Fixed" means: a report that the server made after the action doesn't have the problem any more.
 - **System updates** use the package manager (`apt`, `dnf` or `zypper`) and keep settings that you changed. They are refused on a Proxmox host.
 - **On many servers:** only check, check-up, back up, test the backup, update and clean up. Updates and clean-up go one server after the other and stop when one fails.
 - **Removing an app keeps its data.** Deleting data and restoring a backup are not on the list. Neither are the firewall, SSH and user accounts.

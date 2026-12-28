@@ -278,14 +278,6 @@ function AllServices({ host }: { host: HostDetails }) {
   );
 }
 
-export function FailedServices({ names, windows }: { names: string[]; windows: boolean }) {
-  const { can, ask, busy } = useContext(Context);
-  const units = names.filter((n) => windows || n.endsWith(".service"));
-  if (!can("service.restart") || !units.length) return null;
-  return <section className="control" aria-label="Failed services">{units.map((n) =>
-    <button key={n} disabled={busy} onClick={() => ask("service.restart", n)}>Restart {n}</button>)}</section>;
-}
-
 export function Apps({ host }: { host: HostDetails }) {
   const { can, ask, busy } = useContext(Context);
   const allowed = !!can("app.update");

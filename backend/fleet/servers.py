@@ -15,8 +15,8 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy import Text, cast, delete, func, or_, select, text
+from sqlalchemy.orm import Session, lazyload
 
 from . import audit
 from .auth import (
@@ -242,7 +242,8 @@ def problems(h: Host, online: bool) -> list[dict[str, str]]:
     if (h.containers or {}).get("docker") == "no answer":
         found.append(("warning", "Docker doesn't answer", "docker"))
     if s.get("failed_services"):
-        found.append(("warning", "Failed: " + ", ".join(s["failed_services"][:5]), "services"))
+        found += [("warning", f"Service {x.removesuffix('.service')} failed", f"service {x}")
+                  for x in s["failed_services"][:5]]
     for i in h.integrations:
         if i.health == "bad":
             found.append(("warning", f"{i.name} doesn't answer on port {i.port}", f"integration {i.id}"))
@@ -252,7 +253,29 @@ def problems(h: Host, online: bool) -> list[dict[str, str]]:
         found.append(("info", "Fleet's program there is older and doesn't find everything. Connect this server again "
                       "with \"Add server\"", "program"))
     order = {"critical": 0, "warning": 1, "info": 2}
-    return [{"level": level, "text": t, "key": key} for level, t, key in sorted(found, key=lambda x: order[x[0]])]
+    return [{"level": level, "text": t, "key": key} | fix_for(h, key)
+            for level, t, key in sorted(found, key=lambda x: order[x[0]])]
+
+
+def fix_for(h: Host, key: str) -> dict[str, str]:
+    """The one action from the fixed list that can solve this problem, if there is one."""
+    if not h.control:
+        return {}
+    kind, _, name = key.partition(" ")
+    windows = platform_of(h) == "windows"
+    boxes = {c["name"]: c for c in (h.containers or {}).get("containers", [])}
+    if kind == "integration":  # an app that doesn't answer: its container, when it has one here
+        name = next((i.name for i in h.integrations if str(i.id) == name), "")
+        kind = "container" if name in boxes else ""
+    if kind == "container" and boxes.get(name, {}).get("project") != "patfixit-fleet":
+        return {"action": "container.restart", "target": name}
+    if kind == "service" and (windows or name.endswith(".service")):
+        return {"action": "service.restart", "target": name}
+    if kind == "docker" and not windows:
+        return {"action": "service.restart", "target": "docker.service"}
+    if kind == "disk" and not windows:
+        return {"action": "host.cleanup", "target": ""}
+    return {"action": "host.reboot", "target": ""} if kind == "reboot" else {}
 
 
 def show(h: Host, admin: bool, details: bool = False) -> dict[str, Any]:
@@ -294,6 +317,10 @@ def hosts(c: Reader, db: Db) -> list[dict[str, Any]]:
     return [show(h, admin) for h in db.scalars(q if admin else q.where(Host.status != "waiting"))]
 
 
+# What the list of all apps needs of a container. It can have thousands of rows, so nothing else goes along.
+SHOWN = ("name", "image", "state", "health", "restarts", "exit_code", "project", "ports", "cpu", "memory")
+
+
 @router.get("/running")
 def running(c: Reader, db: Db) -> list[dict[str, Any]]:
     """Every container and every app outside Docker, on all servers. From the last report of each server."""
@@ -306,12 +333,13 @@ def running(c: Reader, db: Db) -> list[dict[str, Any]]:
             product = product_of("container", x["name"], x["image"])
             named = re.fullmatch(r"patfixit_([a-z0-9][a-z0-9-]*)", x["name"])  # not its helpers, such as immich_db
             app = named.group(1) if named else ""
-            found.append(of | x | {"kind": "container", "product": product.name if product else "", "app": app,
-                                   "hint": HINTS.get(app, ""), "database": app in DATABASES})
+            found.append(of | {k: x.get(k) for k in SHOWN} | {
+                "kind": "container", "product": product.name if product else "", "app": app, "hint": HINTS.get(app, ""),
+                "database": app in DATABASES})
         found += [of | {"kind": "service", "name": x["name"], "image": x["description"], "state": "running",
                         "product": p.name if (p := product_of("service", x["name"])) else "", "app": "", "hint": "",
                         "database": False,
-                        "health": "", "restarts": 0, "started_at": "", "exit_code": 0, "project": "", "cpu": None,
+                        "health": "", "restarts": 0, "exit_code": 0, "project": "", "cpu": None,
                         "memory": None, "ports": ", ".join(str(p) for p in x["ports"])}
                   for x in known.get("services", [])]
     return found
@@ -338,25 +366,34 @@ def _host(db: Session, host_id: int) -> Host:
 @router.get("/hosts/{host_id}")
 def host(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
     h = own_host(db, c, host_id)
-    day = now() - timedelta(hours=24)
-    rows = db.scalars(select(Metric).where(Metric.host_id == h.id, Metric.at > day).order_by(Metric.at))
-    history = [[int(m.at.timestamp()), m.cpu, m.memory, m.disk, m.temperature] for m in rows]
-    saved = db.get(Setting, "termix")
-    return show(h, c.role == "admin", details=True) | {"history": history, "ssh": {
-        "termix": (saved.value if saved else "") or page_of(db, c, "termix"), "port": h.port,
-        "desktop": page_of(db, c, "guacamole")}}
+    saved, found = db.get(Setting, "termix"), pages_of(db, c, "termix", "guacamole")
+    return show(h, c.role == "admin", details=True) | {"ssh": {
+        "termix": (saved.value if saved else "") or found["termix"], "port": h.port, "desktop": found["guacamole"]}}
 
 
-def page_of(db: Session, c: Caller, key: str) -> str:
-    """The address of an app that Fleet found on one of the servers this caller sees, when the network can open it."""
-    for h in db.scalars(select(Host).where(Host.status == "active", own(c, Host.id)).order_by(Host.id)):
-        for x in (h.containers or {}).get("containers", []) if is_online(h) else []:
+@router.get("/hosts/{host_id}/history")
+def history(host_id: int, c: Reader, db: Db) -> list[list[float | None]]:
+    """One row a minute: time, processor, memory, disk, temperature."""
+    h, day = own_host(db, c, host_id), now() - timedelta(hours=24)
+    rows = db.execute(select(Metric.at, Metric.cpu, Metric.memory, Metric.disk, Metric.temperature)
+                      .where(Metric.host_id == h.id, Metric.at > day).order_by(Metric.at))
+    return [[int(at.timestamp()), *rest] for at, *rest in rows]
+
+
+def pages_of(db: Session, c: Caller, *keys: str) -> dict[str, str]:
+    """Addresses of apps that Fleet found on the servers this caller sees, when the network can open them. The database
+    picks the few servers that can have one, so the reports of all others stay where they are."""
+    pages = dict.fromkeys(keys, "")
+    ways = or_(*(cast(Host.containers["containers"], Text).contains(k) for k in keys))
+    q = select(Host).where(Host.status == "active", own(c, Host.id), ways).order_by(Host.id)
+    for h in db.scalars(q.options(lazyload(Host.integrations), lazyload(Host.owner))):
+        for x in h.containers["containers"] if is_online(h) and h.containers else []:
             product = product_of("container", x["name"], x["image"])
-            if product and product.key == key and x["state"] == "running":
+            if product and product.key in pages and not pages[product.key] and x["state"] == "running":
                 port = re.search(rf"0\.0\.0\.0:(\d+)->{product.port}/tcp", x["ports"])
                 if port:
-                    return f"http://{h.address}:{port.group(1)}"
-    return ""
+                    pages[product.key] = f"http://{h.address}:{port.group(1)}"
+    return pages
 
 
 @router.post("/hosts/{host_id}/approve", status_code=204)

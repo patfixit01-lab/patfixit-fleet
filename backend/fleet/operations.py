@@ -164,7 +164,19 @@ class Refusal(Trouble):
 
 
 def ask_once(t: Target, seconds: float = 45, **body: Any) -> dict[str, Any]:
-    """For questions with a quick answer. Called from a worker thread."""
+    """For questions with a quick answer. Called from a worker thread. They change nothing, so asking twice is fine."""
+    known, shared = poller.live.get(t.id, (None, None))
+    if known == t and shared and poller.main_loop and poller.main_loop.is_running():
+        # The connection that reads this server is open already. A new one costs up to a second on a small server.
+        began = now()
+        waiting = asyncio.run_coroutine_threadsafe(request(shared, seconds, **body), poller.main_loop)
+        try:
+            return waiting.result()
+        except Refusal as e:
+            raise problem(409, "server_says", str(e)) from e
+        except Trouble as e:
+            if now() - began > timedelta(seconds=seconds / 2):
+                raise problem(502, "server_says", str(e)) from e  # slow, and it would be slow again
     async def go() -> dict[str, Any]:
         connection = await poller.connect(t)
         try:
@@ -533,6 +545,59 @@ def apps(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
         a.category, a.description = clean(a.category), clean(a.description)
     return {"engine": clean(found.engine), "apps": [
         a.model_dump() | {"hint": HINTS.get(a.name, ""), "database": a.name in DATABASES} for a in found.apps]}
+
+
+class Check(BaseModel):
+    at: str = Field(max_length=64)
+    exit: int
+    text: str = Field(max_length=2000)
+
+
+class Report(BaseModel):
+    state: str = Field(max_length=40)
+    error: str = Field(max_length=2000)
+    exit_code: int
+    oom: bool
+    started_at: str = Field(max_length=64)
+    finished_at: str = Field(max_length=64)
+    created_at: str = Field(max_length=64)
+    image: str = Field(max_length=300)
+    restarts: int
+    policy: str = Field(max_length=40)
+    memory_limit: int
+    health: str = Field(max_length=40)
+    failing: int
+    checks: list[Check] = Field(max_length=5)
+    ports: list[Annotated[str, Field(max_length=100)]] = Field(max_length=200)
+    unit: str = Field(max_length=100)
+    scope: dict[str, Annotated[str, Field(max_length=200)]] = Field(max_length=20)
+    engine: dict[str, Annotated[str, Field(max_length=200)]] = Field(max_length=20)
+    journal: str = Field(max_length=40_000)
+    events: str = Field(max_length=20_000)
+    processes: str = Field(max_length=20_000)
+    logs: str = Field(max_length=200_000)
+
+
+@router.get("/hosts/{host_id}/containers/{name}/report")
+def container_report(host_id: int, name: str, c: Reader, request: Request, db: Db,
+                     lines: Annotated[int, Query(ge=1, le=2000)] = 200) -> dict[str, Any]:
+    """Everything about one container in one question: health, logs, what systemd and Docker say about it."""
+    h = controlled(db, host_id, c)
+    suits(h, "container.report")
+    newest(h, 5)
+    t = poller.target_of(h)
+    if not request.headers.get("x-background"):
+        audit.write(db, c.name, client_ip(request), "logs.read", f"{h.name}: {clean(name)}")
+    db.commit()
+    try:
+        r = Report.model_validate(ask_once(t, do="container", target=name, lines=lines))
+    except ValidationError:
+        raise problem(502, "server_says", "The server's answer makes no sense.") from None
+
+    def readable(v: Any) -> Any:
+        return plain(v) if isinstance(v, str) else [readable(x) for x in v] if isinstance(v, list) else \
+            {k: readable(x) for k, x in v.items()} if isinstance(v, dict) else v
+    return {k: readable(v) for k, v in r.model_dump().items()}
 
 
 @router.get("/hosts/{host_id}/containers/{name}/logs")

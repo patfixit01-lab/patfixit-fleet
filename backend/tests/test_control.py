@@ -22,8 +22,8 @@ from .test_servers import KEY, OTHER, join, public, serve, target  # noqa: F401 
 
 ACT = Path(__file__).parents[1] / "fleet" / "agent" / "act.py"
 FAKE_ENGINE = r"""#!/bin/bash
+readonly VERSION="20.0.0"
 case "$1" in
-  version) echo "PatFixIt 20.0.0" ;;
   list) printf 'APP CATEGORY PORT DESCRIPTION\njellyfin media 8096 Movies & TV\nntfy tools 8087 Push\n' ;;
   update) [[ $2 == --check ]] && { echo "jellyfin: new image"; exit 10; }; echo "updating ${2:-all}" ;;
   deploy) echo "user=$SUDO_USER home=$PATFIXIT_HOME ask=$NON_INTERACTIVE app=$2" ;;

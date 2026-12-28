@@ -50,7 +50,7 @@ def test_the_lists_are_the_same():
     listed = set(re.findall(r"'((?:container|service|host)\.[a-z]+)'\s*=", act.split("$Views")[0]))
     assert listed == set(operations.WINDOWS)
     views = set(re.findall(r"'([a-z.]+)'\s*=", act.split("$Views")[1].split("}")[0]))
-    assert views == set(console.VIEWS)
+    assert views == set(console.VIEWS) - set(console.NEW)
 
 
 def test_only_what_windows_can_do(admin, win):

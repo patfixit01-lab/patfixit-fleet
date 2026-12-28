@@ -19,7 +19,8 @@ from .test_servers import join  # noqa: F401  (a fixture)
 SECRET = "zebra"  # only in the things of customer B. No answer to a user of customer A may hold it.
 
 # Every route that a normal user can call. A new one fails the test below until someone has thought about customers.
-WITH_SERVER = {"/hosts/{host_id}", "/hosts/{host_id}/refresh", "/hosts/{host_id}/console", "/hosts/{host_id}/services",
+WITH_SERVER = {"/hosts/{host_id}/history", "/hosts/{host_id}/containers/{name}/report",
+               "/hosts/{host_id}", "/hosts/{host_id}/refresh", "/hosts/{host_id}/console", "/hosts/{host_id}/services",
                "/hosts/{host_id}/operations", "/hosts/{host_id}/apps",
                "/hosts/{host_id}/install", "/hosts/{host_id}/containers/{name}/logs"}
 LISTS = {"/overview", "/hosts", "/running", "/operations", "/discovery", "/discovery/changes", "/inventory",

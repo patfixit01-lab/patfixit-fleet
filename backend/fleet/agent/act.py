@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import syslog
+import threading
 import time
 
 VERSION = 1
@@ -82,6 +83,18 @@ VIEWS = {
                           "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}"]),
     "docker.logs": ("container", ["docker", "logs", "--tail", "{n}", "{}"]),
     "docker.inspect": ("container", ["docker", "inspect", "--type", "container", "-f", INSPECT, "{}"]),
+    "docker.df": ("", ["docker", "system", "df"]),
+    "df.inodes": ("", ["df", "-hiT", "-x", "tmpfs", "-x", "devtmpfs", "-x", "overlay", "-x", "squashfs"]),
+    "disks": ("", ["lsblk", "-o", "NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT"]),
+    "top": ("", ["/bin/sh", "-c", "ps -eo pid,user,pcpu,pmem,etime,comm --sort=-pcpu | head -n 26"]),
+    "listening": ("", ["ss", "-Htulnp"]),
+    "addresses": ("", ["ip", "-brief", "address"]),
+    "kernel": ("", ["uname", "-a"]),
+    "time": ("", ["timedatectl"]),
+    "timers": ("", ["systemctl", "list-timers", "--no-pager"]),
+    "log.errors": ("", ["journalctl", "--no-pager", "-o", "short-iso", "-b", "-p", "err", "-n", "{n}"]),
+    "log.kernel": ("", ["journalctl", "--no-pager", "-o", "short-iso", "-k", "-n", "{n}"]),
+    "log.size": ("", ["journalctl", "--disk-usage"]),
     "service.list": ("", ["systemctl", "list-units", "--type=service", "--no-pager", "--plain"]),
     "service.failed": ("", ["systemctl", "--failed", "--no-pager", "--plain"]),
     "service.status": ("service", ["systemctl", "status", "--no-pager", "--lines", "{n}", "{}"]),
@@ -362,6 +375,79 @@ def view(name, target, lines):
     return {"text": r.stdout[-200000:].decode("utf-8", "replace"), "exit": r.returncode}
 
 
+STATE = ("{{json .State}}\t{{json .Id}}\t{{json .Config.Image}}\t{{json .Created}}\t{{json .RestartCount}}\t"
+         "{{json .HostConfig.RestartPolicy.Name}}\t{{json .HostConfig.Memory}}\t{{json .NetworkSettings.Ports}}")
+SCOPE = "ActiveState,SubState,ActiveEnterTimestamp,MemoryCurrent,MemoryPeak,CPUUsageNSec,TasksCurrent"
+
+
+def container_report(target, lines):
+    """All that helps to see why a container is not well. Asked at the same time, so it takes as long as the slowest.
+    No environment variables, and of processes only the name: the rest can hold passwords."""
+    if not isinstance(target, str) or not NAMES["container"].fullmatch(target):
+        raise Refused("This name is not valid.")
+    if not isinstance(lines, int) or isinstance(lines, bool) or not 1 <= lines <= 2000:
+        raise Refused("Choose 1 to 2000 lines.")
+    container(target)
+    raw = output(["docker", "inspect", "--type", "container", "-f", STATE, target])
+    if raw is None:
+        raise Refused("There is no container with this name on the server.")
+    state, id_, image, created, restarts, policy, memory, ports = (json.loads(x) for x in raw.split("\t"))
+    scope = f"docker-{id_}.scope"  # systemd keeps one for each container
+    events = [w for e in ("create", "start", "restart", "stop", "die", "kill", "oom", "health_status", "destroy")
+              for w in ("--filter", f"event={e}")]
+    ask = {
+        "logs": ["docker", "logs", "--timestamps", "--tail", str(lines), target],
+        "events": ["docker", "events", "--since", "24h", "--until", str(int(time.time())), "--filter",
+                   f"container={id_}", *events, "--format",
+                   "{{.Time}} {{.Action}} {{with .Actor.Attributes.exitCode}}exit code {{.}}{{end}}"],
+        "processes": ["docker", "top", target, "-o", "pid,user,pcpu,pmem,etime,comm"],
+        "scope": ["systemctl", "show", scope, "-p", SCOPE],
+        "engine": ["systemctl", "show", "docker.service", "-p", "ActiveState,SubState,ActiveEnterTimestamp"],
+        "journal": ["journalctl", "--no-pager", "-o", "short-iso", "--since", "-7d", "-n", "4000", "-u",
+                    "docker.service", "-u", "containerd.service"],
+    }
+    started = {}
+    for name, command in ask.items():
+        try:
+            both = subprocess.STDOUT if name == "logs" else subprocess.DEVNULL  # apps log to both
+            started[name] = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=both,
+                                             env=ENV)
+        except OSError:
+            pass
+    said, end = dict.fromkeys(ask, ""), time.monotonic() + 20
+
+    def take(name, process):
+        try:
+            said[name] = process.communicate(timeout=max(0.1, end - time.monotonic()))[0].decode("utf-8", "replace")
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+    takers = [threading.Thread(target=take, args=x) for x in started.items()]
+    for t in takers:
+        t.start()
+    for t in takers:
+        t.join()
+
+    def shown(text):
+        found = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+        return {k: v for k, v in found.items() if v and v not in ("[not set]", "18446744073709551615")}
+    mine = [line for line in said["journal"].splitlines() if id_[:12] in line or target in line]
+    health = state.get("Health") or {}
+    return {
+        "state": state.get("Status", ""), "error": state.get("Error", ""), "exit_code": state.get("ExitCode", 0),
+        "oom": bool(state.get("OOMKilled")), "started_at": state.get("StartedAt", ""),
+        "finished_at": state.get("FinishedAt", ""), "created_at": created, "image": image, "restarts": restarts,
+        "policy": policy, "memory_limit": memory, "health": health.get("Status", ""),
+        "failing": health.get("FailingStreak", 0),
+        "checks": [{"at": c.get("Start", ""), "exit": c.get("ExitCode", 0), "text": (c.get("Output") or "")[:2000]}
+                   for c in (health.get("Log") or [])[-5:]],
+        "ports": [f"{b['HostIp']}:{b['HostPort']} -> {inside}" for inside, open_ in (ports or {}).items()
+                  for b in open_ or []],
+        "unit": scope, "scope": shown(said["scope"]), "engine": shown(said["engine"]),
+        "journal": "\n".join(mine[-60:])[-40000:], "events": said["events"][-20000:],
+        "processes": said["processes"][-20000:], "logs": said["logs"][-200000:]}
+
+
 def services():
     text = output(["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager"])
     if text is None:
@@ -390,8 +476,9 @@ def apps():
     known = {a["name"] for a in listed}
     listed += [{"name": n, "category": "other", "description": "No longer in the catalog"} for n in ports
                if n not in known and NAMES["app"].fullmatch(n)]
-    version = (output([ENGINE, "version"], engine_env()) or "").strip()
-    return {"engine": version,
+    with open(ENGINE, encoding="utf-8") as f:  # quicker than starting it a second time
+        version = re.search(r'^(?:readonly )?VERSION="([^"\n]+)"', f.read(20000), re.M)
+    return {"engine": f"PatFixIt {version.group(1)}" if version else "PatFixIt",
             "apps": [dict(a, deployed=a["name"] in ports, port=ports.get(a["name"])) for a in listed]}
 
 
@@ -418,12 +505,13 @@ def main():
         except ValueError:
             raise Refused("This request can't be read.") from None
         wanted = {"start": {"op", "action", "target"}, "follow": {"op", "offset"}, "logs": {"target"}, "apps": set(),
-                  "view": {"name", "target", "lines"}, "services": set()}
+                  "view": {"name", "target", "lines"}, "services": set(),
+                  "container": {"target", "lines"}}
         if not isinstance(r, dict) or not isinstance(r.get("do"), str) or set(r) - {"do"} != wanted.get(r["do"], {""}):
             raise Refused("This request is not valid.")
         do = r.pop("do")
         answer = {"start": start, "follow": follow, "logs": logs, "apps": apps, "view": view,
-                  "services": services}[do](**r)
+                  "services": services, "container": container_report}[do](**r)
     except Refused as e:
         answer = {"error": str(e)}
     except (OSError, subprocess.SubprocessError) as e:

@@ -22,13 +22,21 @@ LINES, MOST_LINES = 100, 2000
 # Whether the view needs a name. The same list as in agent/act.py.
 VIEWS = {"hostname": "", "uptime": "", "df": "", "free": "", "docker.ps": "", "docker.stats": "",
          "docker.logs": "container", "docker.inspect": "container", "service.list": "", "service.failed": "",
-         "service.status": "service", "service.logs": "service"}
+         "service.status": "service", "service.logs": "service"} | dict.fromkeys(
+    NEW := ("docker.df", "df.inodes", "disks", "top", "listening", "addresses", "kernel", "time", "timers",
+            "log.errors", "log.kernel", "log.size"), "")
 NAME = r"[A-Za-z0-9][A-Za-z0-9@:_.-]{0,127}"
 FIXED = {
     "hostname": "hostname", "uptime": "uptime", "df": "df", "df -h": "df", "free": "free", "free -h": "free",
     "docker ps": "docker.ps", "docker ps -a": "docker.ps", "docker stats": "docker.stats",
     "docker stats --no-stream": "docker.stats", "systemctl": "service.list", "systemctl list-units": "service.list",
     "systemctl --failed": "service.failed",
+    "docker system df": "docker.df", "df -i": "df.inodes", "df -hi": "df.inodes", "lsblk": "disks", "top": "top",
+    "ps aux": "top", "ss -tulpn": "listening", "ip addr": "addresses", "ip a": "addresses", "uname -a": "kernel",
+    "timedatectl": "time", "systemctl list-timers": "timers", "journalctl -p err": "log.errors",
+    "journalctl -p err -b": "log.errors", "journalctl -k": "log.kernel", "dmesg": "log.kernel",
+    "journalctl --disk-usage": "log.size", "apt update": "system.check", "apt upgrade": "system.update",
+    "patfixit verify-backup": "apps.verify",
     "reboot": "host.reboot", "systemctl reboot": "host.reboot", "poweroff": "host.poweroff",
     "systemctl poweroff": "host.poweroff", "patfixit diagnose": "host.diagnose", "patfixit cleanup": "host.cleanup",
     "patfixit backup": "apps.backup", "patfixit update": "apps.update", "patfixit update --check": "apps.check",
@@ -45,17 +53,36 @@ WINDOWS_NAME = r"[A-Za-z0-9][A-Za-z0-9_.$ -]{0,99}"  # such as MSSQL$SQLEXPRESS
 WINDOWS_FIXED = {"get-service": "service.list", "restart-computer": "host.reboot", "stop-computer": "host.poweroff"}
 WINDOWS_NAMED = {"get-service": "service.status", "start-service": "service.start", "stop-service": "service.stop",
                  "restart-service": "service.restart"}
+# (command, what it does, group). The page shows each one as a button.
 HELP = [
-    ("docker ps", "All containers"), ("docker stats", "CPU and memory of containers"),
-    ("docker logs --tail 100 NAME", "Messages of a container"), ("docker inspect NAME", "Ports, networks and folders"),
-    ("docker restart NAME", "Also start and stop"), ("systemctl list-units", "Running services"),
-    ("systemctl --failed", "Services with an error"), ("systemctl status NAME", "State of a service"),
-    ("systemctl restart NAME", "Also start and stop"), ("journalctl -u NAME -n 100", "Messages of a service"),
-    ("df -h", "Disks"), ("free -h", "Memory"), ("uptime", "Load and running time"), ("hostname", "Name of the server"),
-    ("patfixit update --check", "Look for new versions of apps"), ("patfixit update NAME", "Also deploy and remove"),
-    ("patfixit backup", "Back up apps"), ("patfixit diagnose", "Check-up"), ("reboot", "Also poweroff"),
-    ("Get-Service NAME", "Windows: also Start-, Stop- and Restart-Service"),
-    ("Restart-Computer", "Windows: also Stop-Computer"),
+    ("uptime", "Load and running time", "System"), ("top", "What uses the processor", "System"),
+    ("free -h", "Memory", "System"), ("uname -a", "Version of the kernel", "System"),
+    ("timedatectl", "Clock and time zone", "System"), ("hostname", "Name of the server", "System"),
+    ("df -h", "Free space", "Disk"), ("df -i", "Free inodes: full with many small files?", "Disk"),
+    ("lsblk", "Disks and partitions", "Disk"), ("docker system df", "What Docker uses", "Disk"),
+    ("journalctl --disk-usage", "Size of the system log", "Disk"),
+    ("systemctl --failed", "Services with an error", "Services"),
+    ("systemctl list-units", "Running services", "Services"),
+    ("systemctl list-timers", "What runs on a schedule", "Services"),
+    ("systemctl status NAME", "State of a service", "Services"),
+    ("systemctl restart NAME", "Also start and stop", "Services"),
+    ("journalctl -p err -n 100", "Errors since the last start", "Logs"),
+    ("journalctl -k -n 100", "Messages of the kernel", "Logs"),
+    ("journalctl -u NAME -n 100", "Messages of a service", "Logs"),
+    ("docker logs --tail 100 NAME", "Messages of a container", "Logs"),
+    ("docker ps", "All containers", "Docker"), ("docker stats", "CPU and memory of containers", "Docker"),
+    ("docker inspect NAME", "Ports, networks and folders", "Docker"),
+    ("docker restart NAME", "Also start and stop", "Docker"),
+    ("ip addr", "Addresses", "Network"), ("ss -tulpn", "Open ports and who has them", "Network"),
+    ("apt update", "Look for system updates", "Maintenance"), ("apt upgrade", "Install them", "Maintenance"),
+    ("patfixit update --check", "Look for new versions of apps", "Maintenance"),
+    ("patfixit update NAME", "Also deploy and remove", "Maintenance"),
+    ("patfixit backup", "Back up apps", "Maintenance"),
+    ("patfixit verify-backup", "Test the last backup", "Maintenance"),
+    ("patfixit cleanup", "Delete unused images", "Maintenance"), ("patfixit diagnose", "Check-up", "Maintenance"),
+    ("reboot", "Also poweroff", "Maintenance"),
+    ("Get-Service NAME", "Windows: also Start-, Stop- and Restart-Service", "Windows"),
+    ("Restart-Computer", "Windows: also Stop-Computer", "Windows"),
 ]
 
 
@@ -84,7 +111,7 @@ def read(line: str, windows: bool = False) -> View | Change:
     if words[:1] == ["sudo"]:
         words = words[1:]
     lines = LINES
-    if words[:2] in (["docker", "logs"], ["journalctl", "-u"]):
+    if words[:2] in (["docker", "logs"], ["journalctl", "-u"], ["journalctl", "-p"], ["journalctl", "-k"]):
         for option in ("--tail", "-n"):
             if option in words[2:]:
                 i = words.index(option, 2)
@@ -104,7 +131,7 @@ def read(line: str, windows: bool = False) -> View | Change:
         name = name or (WINDOWS_FIXED.get(words[0].lower(), "") if len(words) == 1 else "")
         if named.startswith("service.") and re.fullmatch(WINDOWS_NAME, " ".join(words[rest:])):
             name, target = named, " ".join(words[rest:])
-    if not name:
+    if not name or (windows and name in NEW):
         raise NotOnTheList
     if not windows and target and name.startswith("service.") and not target.endswith(".service"):
         target += ".service"
@@ -129,7 +156,7 @@ class Units(Strict):
 
 @router.get("/console")
 def commands(c: Reader) -> list[dict[str, str]]:
-    return [{"command": command, "what": what} for command, what in HELP]
+    return [{"command": command, "what": what, "group": group} for command, what, group in HELP]
 
 
 @router.post("/hosts/{host_id}/console")
@@ -149,7 +176,7 @@ def run(host_id: int, body: Line, c: Reader, request: Request, db: Db) -> dict[s
         if ROLES.index(c.role) < ROLES.index(a.role):
             raise problem(403, "not_allowed", f"This needs the role {a.role}.")
         return {"kind": "action", "action": found.action, "target": found.target, "label": a.label}
-    newest(h)
+    newest(h, 5 if found.name in NEW else 2)
     t = poller.target_of(h)
     audit.write(db, c.name, client_ip(request), "command.run", f"{h.name}: {found.name} {found.target}".strip())
     db.commit()  # written down before it runs, and the database stays free while the server thinks

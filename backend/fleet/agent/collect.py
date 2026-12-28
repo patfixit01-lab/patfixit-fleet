@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 
-VERSION = 4
+VERSION = 5
 PATH = "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin:/snap/bin"
 
 

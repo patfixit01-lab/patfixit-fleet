@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, type Container, type Customer, type Host, type HostDetails, type Me } from "./api";
 import { adminApi } from "./fresh";
-import { Apps, ContainerButtons, ControlArea, FailedServices, Services } from "./control";
+import { Apps, ContainerButtons, ControlArea, Services } from "./control";
 import { byCustomer } from "./several";
+import { FixLink } from "./details";
 import { SshButton } from "./ssh";
 import { ago, duration, Field, Form, message, Notice, size, useLoad, when } from "./ui";
 
@@ -197,8 +198,7 @@ export function Details({ id, admin, operator, embedded = false }: { id: number;
       <Notice>{error || bad}</Notice>
       <ControlArea host={h}>
         {h.problems.length > 0 && <ul className="log">{h.problems.map((p) =>
-          <li key={p.text} className={`problem single ${p.level}`}><span>{p.text}</span></li>)}</ul>}
-        <FailedServices names={s?.failed_services ?? []} windows={h.platform === "windows"} />
+          <li key={p.text} className={`problem two ${p.level}`}><span>{p.text}</span><FixLink hostId={h.id} problem={p} /></li>)}</ul>}
         {h.status === "blocked" && <p>If you installed this server again, that is normal: connect it again with "Add server". If you
           didn't, someone else may be answering at this address.</p>}
         {!h.online && h.seen_at && <p className="dim">These are old numbers, from {when(h.seen_at)}.</p>}
@@ -225,7 +225,7 @@ export function Details({ id, admin, operator, embedded = false }: { id: number;
               </dl>
             </div>
             <h2>Last 24 hours</h2>
-            <History rows={h.history} />
+            <History id={h.id} />
           </>
         )}
         {h.online && <Apps host={h} />}
@@ -278,7 +278,7 @@ export const rank = (c: Container) => (c.health === "unhealthy" || c.state === "
 function ContainerRow({ c, hostId }: { c: Container; hostId: number }) {
   return (
     <li>
-      <div className="grow"><strong>{c.name}</strong><small>{c.image}</small></div>
+      <div className="grow"><a href={`#command/app/${hostId}/${c.name}`}><strong>{c.name}</strong></a><small>{c.image}</small></div>
       <ContainerState c={c} />
       <small className="numbers">{c.cpu !== null && `${c.cpu.toFixed(1)}% CPU`}{c.memory !== null && `, ${size(c.memory)}`}
         {c.restarts > 0 && `, ${c.restarts} restarts`}</small>
@@ -295,7 +295,9 @@ export function ContainerState({ c }: { c: Container }) {
   return <span className={`state ${tone}`}>{text}</span>;
 }
 
-function History({ rows }: { rows: (number | null)[][] }) {
+function History({ id }: { id: number }) {
+  const { data: rows } = useLoad<(number | null)[][]>(`/hosts/${id}/history`, 60);
+  if (!rows) return <p className="dim">Loading</p>;
   if (rows.length < 3) return <p>The chart starts after a few minutes.</p>;
   const end = Date.now() / 1000, start = Math.max(end - 86400, rows[0]![0]!), w = 800, hgt = 160;
   const x = (t: number) => ((t - start) / (end - start || 1)) * w;
