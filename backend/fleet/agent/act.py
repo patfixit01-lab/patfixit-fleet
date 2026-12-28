@@ -18,6 +18,7 @@ VERSION = 1
 LIB = "/usr/local/lib/patfixit-fleet"
 OPS = "/var/lib/patfixit-fleet-ops"
 ENGINE = LIB + "/patfixit.sh"
+CHANGES = "/run/patfixit.lock"  # patfixit.sh holds it while it changes apps, also when a person started it
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 ENV = {"PATH": PATH, "LC_ALL": "C.UTF-8", "HOME": "/root", "TERM": "dumb"}
 MAX_REQUEST, CHUNK, KEEP = 8192, 64 * 1024, 50
@@ -160,12 +161,29 @@ def deployed():
     return ports
 
 
+def same_folder(name, folder_):
+    """Two PatFixIt folders use the same names for containers. Compose here would replace those of the other one."""
+    found = output(["docker", "ps", "-a", "--filter", "label=com.docker.compose.project=" + name, "--format",
+                    '{{.Names}}\t{{.Label "com.docker.compose.project.working_dir"}}'])
+    if found is None:
+        raise Refused("Docker does not answer here.")
+    for line in found.splitlines():
+        real, _, where = line.partition("\t")
+        if real.startswith("patfixit_") and where.startswith("/") and \
+                os.path.realpath(where) != os.path.realpath(folder_):
+            raise Refused(f"This app belongs to another PatFixIt folder, {where}. It was left alone.")
+
+
 def share(name, on):
     """Lets the network reach an app that listens on this server only, or takes that back. PatFixIt leaves this file
     alone, so the choice survives updates. The data of the app isn't touched."""
     env, port = engine_env(), deployed().get(name)
     folder_ = os.path.join(env["PATFIXIT_HOME"], "data", name)
     path = folder_ + "/docker-compose.override.yml"
+    changes = locked(CHANGES, create=True)  # held until this program ends
+    if changes is None:
+        raise Refused("Another PatFixIt run is changing apps on this server. Try again when it has finished.")
+    same_folder(name, folder_)
     compose = ["docker", "compose"] if output(["docker", "compose", "version"]) is not None else ["docker-compose"]
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:

@@ -16,9 +16,8 @@
 ### Fixed
 - **Fleet and `patfixit.sh` could take over each other's apps** when they work in different folders on one server, such as `/root/patfixit` and `/home/USER/patfixit`. The new `patfixit.sh` leaves an app of another folder alone and says where it belongs. [How to get back to one folder](https://github.com/patfixit01-lab/patfixit-homelab/blob/main/docs/TROUBLESHOOTING.md#two-patfixit-folders-on-one-machine). **Run "Add server" again on each server with control** to get it.
 - "Add server" on a server that is connected already keeps the PatFixIt folder that Fleet uses there. Before, it could change to the folder of whoever ran it. To choose another one, run `sudo /usr/local/lib/patfixit-fleet/remove` first.
-
-### Known limit
-- "Open to the network" and "Only on the server" don't check yet whether an app belongs to another PatFixIt folder.
+- **Fleet and a person who runs `patfixit.sh` no longer change apps at the same time.** Both take one lock on the server. The second one stops at once, changes nothing, and says who is working. In Fleet the action then shows as failed, with that message in its output.
+- "Open to the network" and "Only on the server" leave an app of another PatFixIt folder alone.
 
 ## Unreleased: control center
 
