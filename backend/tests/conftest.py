@@ -11,7 +11,8 @@ if not URL:
     pytest.exit("Set FLEET_TEST_DATABASE_URL to an empty test database.", 2)
 key = Path(os.environ.get("TMPDIR", "/tmp")) / "fleet-test.key"
 key.write_text(base64.b64encode(os.urandom(32)).decode())
-os.environ |= {"FLEET_DATABASE_URL": URL, "FLEET_MASTER_KEY_FILE": str(key), "FLEET_ALLOWED_HOSTS": "192.0.2.10",
+os.environ |= {"FLEET_DATABASE_URL": URL, "FLEET_MASTER_KEY_FILE": str(key),
+               "FLEET_ALLOWED_HOSTS": "192.0.2.10,fleet.example.com",
                "FLEET_WEB_DIR": "/nonexistent", "FLEET_POLL": "off",
                "FLEET_TLS_CERT_FILE": str(key.with_suffix(".crt"))}
 

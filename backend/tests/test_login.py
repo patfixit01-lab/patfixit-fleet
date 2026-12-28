@@ -128,6 +128,15 @@ def test_other_websites_are_refused(browser, setup_code):
     assert b.call("GET", "/state", headers={"host": "evil.example"}).status_code == 421
 
 
+def test_hostname_behind_a_proxy(browser, setup_code):
+    b = browser()
+    body = {"username": "boss", "password": PASSWORD, "setup_code": setup_code}
+    name = {"host": "fleet.example.com"}
+    assert b.call("GET", "/state", headers=name).status_code == 200
+    assert b.call("POST", "/setup", body, headers=name | {"origin": "https://evil.example"}).status_code == 403
+    assert b.call("POST", "/setup", body, headers=name | {"origin": "https://fleet.example.com"}).status_code == 201
+
+
 def test_idle_and_old_sessions_end(admin):
     with get_engine().begin() as c:
         c.execute(text("UPDATE sessions SET last_seen_at = now() - interval '31 minutes'"))
