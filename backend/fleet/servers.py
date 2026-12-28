@@ -48,8 +48,8 @@ public = APIRouter()
 AGENT = Path(__file__).parent / "agent"
 MAX_WAITING = 20
 # The version of patfixit.sh that Fleet is tested with. Servers download exactly this file, or nothing.
-ENGINE_COMMIT = "803da3f6dcf055144358526470fd5d62bd3e8c73"
-ENGINE_SHA = "634dfbb5b33eefc319a30392d2d6f09244898a27444507e10005148e18ff63d8"
+ENGINE_COMMIT = "e92a6617d555fd010fdfed67773ef64be2b72f2f"
+ENGINE_SHA = "91180f5909382bce7471ab017401ddbecd2761d395acdf8037e99a2046bc2d9a"
 ENGINE_URL = f"https://raw.githubusercontent.com/patfixit01-lab/patfixit-homelab/{ENGINE_COMMIT}/patfixit.sh"
 
 
