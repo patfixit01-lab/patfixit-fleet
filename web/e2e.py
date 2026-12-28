@@ -204,6 +204,7 @@ def lose_and_find_again(page):
     expect(page.locator(".host .state")).to_have_text("Offline", timeout=90000)
     page.get_by_role("link", name="Command center").click()
     expect(page.locator(".notice.warn")).to_contain_text("doesn't answer")
+    page.get_by_role("link", name="Command line", exact=True).click()
     sudo("systemctl", "start", "ssh.service")
     expect(page.get_by_label("Command", exact=True)).to_be_visible(timeout=120000)
     # While SSH is off, "no answer from the server" is the right answer. Nothing else is.
