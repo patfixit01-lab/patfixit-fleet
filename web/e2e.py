@@ -171,7 +171,15 @@ def details_and_fix(page):
     page.get_by_role("link", name="Command center").click()
     page.locator(".containers > li", has_text="patfixit_dozzle,").get_by_role("link", name="Details").click()
     expect(page.get_by_role("heading", name="Dozzle")).to_be_visible()
-    expect(page.locator(".facts")).to_contain_text("Running for", timeout=30000)
+    try:
+        expect(page.locator(".facts")).to_contain_text("Running for", timeout=30000)
+    except AssertionError:
+        print("PAGE", page.locator("main").inner_text())
+        ask = '{"do": "container", "target": "patfixit_dozzle", "lines": 5}'
+        r = subprocess.run(f"time (echo '{ask}' | sudo /usr/local/lib/patfixit-fleet/act)", shell=True, text=True,
+                           executable="/bin/bash", capture_output=True)
+        print("SERVER", r.stdout, r.stderr)
+        raise
     expect(page.locator(".logs pre")).to_contain_text("20")  # log lines with a time
     for tab, text in (("System", "ActiveState: active"), ("What happened", "start"), ("Processes", "dozzle")):
         page.get_by_role("tab", name=tab).click()
