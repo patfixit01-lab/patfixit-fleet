@@ -1,6 +1,7 @@
 """Remote management: apps opened to the network, several installations in a row, and help after the installation."""
 
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -26,7 +27,7 @@ COMPOSE = """services:
 """
 DOCKER = r"""#!/bin/bash
 echo "$* in $PWD" >> LOG
-case "$*" in *config*) exit CONFIG ;; esac
+case "$*" in *config*) exit CONFIG ;; "ps -a --filter label=com.docker.compose.project=jellyfin "*) echo "OWNER" ;; esac
 """
 
 
@@ -39,9 +40,13 @@ def app(act):  # noqa: F811
     folder.mkdir(parents=True)
     (folder / "docker-compose.yml").write_text(COMPOSE)
 
-    def go(word, name="jellyfin", config=0):
+    program = act.path / "act"
+    program.write_text(program.read_text().replace("/run/patfixit.lock", str(act.path / "change.lock")))
+
+    def go(word, name="jellyfin", config=0, owner=None):
         fake = act.path / "bin" / "docker"
-        fake.write_text(DOCKER.replace("LOG", str(act.path / "log")).replace("CONFIG", str(config)))
+        fake.write_text(DOCKER.replace("LOG", str(act.path / "log")).replace("CONFIG", str(config))
+                        .replace("OWNER", f"patfixit_jellyfin\t{owner or folder}"))
         r = subprocess.run([sys.executable, str(act.path / "act"), word, name], capture_output=True, text=True)
         assert not r.stderr, r.stderr
         return r.returncode, r.stdout
@@ -69,6 +74,27 @@ def test_what_someone_wrote_there_stays(app):
 def test_old_compose_changes_nothing(app):
     code, said = app("share", config=1)
     assert code == 1 and "too old" in said and not app.own.exists()
+
+
+def test_an_app_of_another_patfixit_folder_is_left_alone(app):
+    for word in ("share", "unshare"):
+        code, said = app(word, owner="/home/pat/patfixit/data/jellyfin")
+        assert code == 1 and "/home/pat/patfixit/data/jellyfin" in said and not app.own.exists()
+    assert "compose up" not in app.log.read_text()
+
+
+def test_only_one_run_at_a_time_changes_apps(app):
+    import fcntl
+    with open(app.home.parent / "change.lock", "w") as f:  # patfixit.sh in a terminal holds the same lock
+        fcntl.flock(f, fcntl.LOCK_EX)
+        code, said = app("share")
+        assert code == 1 and "Another PatFixIt run" in said and not app.own.exists()
+    assert app("share") == (0, "")
+
+
+def test_fleet_and_patfixit_use_the_same_lock():
+    text = (Path(operations.__file__).parent / "agent" / "act.py").read_text()
+    assert 'CHANGES = "/run/patfixit.lock"' in text
 
 
 def test_databases_and_strange_names_stay_closed(app):
