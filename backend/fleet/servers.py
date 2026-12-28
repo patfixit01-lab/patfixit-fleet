@@ -35,7 +35,7 @@ from .auth import (
     own_host,
     problem,
 )
-from .catalog import DATABASES, HINTS, product_of
+from .catalog import DATABASES, HINTS, RELEASES, product_of
 from .config import get_settings
 from .customers import named
 from .models import Host, JoinCode, Metric, Setting
@@ -48,8 +48,8 @@ public = APIRouter()
 AGENT = Path(__file__).parent / "agent"
 MAX_WAITING = 20
 # The version of patfixit.sh that Fleet is tested with. Servers download exactly this file, or nothing.
-ENGINE_COMMIT = "f230d37ceca5d2f0d4e53458f6982ea4a122e55d"
-ENGINE_SHA = "8320691be2ac762de5ccc0f7c62eeb3fb9c8c3046d5f1d080a932e910875e134"
+ENGINE_COMMIT = "015a5830e2aeaf047ef886dcbdc9840deeea09cf"
+ENGINE_SHA = "f0abf6f03c8fb12c37afbfae321972e91aaca9226ba2d4a28d10681fd4bd853c"
 ENGINE_URL = f"https://raw.githubusercontent.com/patfixit01-lab/patfixit-homelab/{ENGINE_COMMIT}/patfixit.sh"
 
 
@@ -335,9 +335,10 @@ def running(c: Reader, db: Db) -> list[dict[str, Any]]:
             app = named.group(1) if named else ""
             found.append(of | {k: x.get(k) for k in SHOWN} | {
                 "kind": "container", "product": product.name if product else "", "app": app, "hint": HINTS.get(app, ""),
-                "database": app in DATABASES})
+                "notes": RELEASES.get(app, ""), "database": app in DATABASES})
         found += [of | {"kind": "service", "name": x["name"], "image": x["description"], "state": "running",
                         "product": p.name if (p := product_of("service", x["name"])) else "", "app": "", "hint": "",
+                        "notes": "",
                         "database": False,
                         "health": "", "restarts": 0, "exit_code": 0, "project": "", "cpu": None,
                         "memory": None, "ports": ", ".join(str(p) for p in x["ports"])}

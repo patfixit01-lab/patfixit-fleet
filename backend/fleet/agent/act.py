@@ -66,6 +66,8 @@ ACTIONS = {
     "host.reboot": ("", ["systemctl", "reboot"], 60),
     "host.poweroff": ("", ["systemctl", "poweroff"], 60),
 }
+# These need the lock of patfixit.sh. When someone works with it in a terminal, Fleet waits and asks again.
+CHANGING = ("app.deploy", "app.update", "app.remove", "app.share", "app.unshare", "apps.update", "host.cleanup")
 # Only for looking. name: (kind of target, command). {n} is a number of lines.
 # Of a container only named fields are shown: the whole 'docker inspect' holds environment variables with passwords.
 INSPECT = ("Name:     {{.Name}}\nImage:    {{.Config.Image}}\nCreated:  {{.Created}}\nState:    {{.State.Status}}"
@@ -114,6 +116,10 @@ MARK = "# Written by PatFixIt Fleet: this app may be opened from the network."
 
 class Refused(Exception):
     pass
+
+
+class Busy(Refused):
+    """Not now. Nothing was started, and it can be asked again."""
 
 
 def output(command, env=ENV, timeout=30):
@@ -280,7 +286,12 @@ def start(op, action, target):
     command = check(action, target)
     one = locked(OPS + "/lock", create=True)
     if one is None:
-        raise Refused("Another action is still running on this server.")
+        raise Busy("Another action is still running on this server.")
+    if action in CHANGING:
+        free = locked(CHANGES, create=True)
+        if free is None:
+            raise Busy("Someone changes apps with patfixit.sh in a terminal on this server.")
+        os.close(free)  # patfixit.sh takes it itself
     for old in sorted((os.path.join(OPS, x) for x in os.listdir(OPS) if len(x) == 32), key=os.path.getmtime)[:-KEEP]:
         shutil.rmtree(old, ignore_errors=True)
     os.mkdir(d, 0o700)
@@ -530,6 +541,8 @@ def main():
         do = r.pop("do")
         answer = {"start": start, "follow": follow, "logs": logs, "apps": apps, "view": view,
                   "services": services, "container": container_report}[do](**r)
+    except Busy as e:
+        answer = {"error": str(e), "busy": True}
     except Refused as e:
         answer = {"error": str(e)}
     except (OSError, subprocess.SubprocessError) as e:

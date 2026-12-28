@@ -40,9 +40,6 @@ def app(act):  # noqa: F811
     folder.mkdir(parents=True)
     (folder / "docker-compose.yml").write_text(COMPOSE)
 
-    program = act.path / "act"
-    program.write_text(program.read_text().replace("/run/patfixit.lock", str(act.path / "change.lock")))
-
     def go(word, name="jellyfin", config=0, owner=None):
         fake = act.path / "bin" / "docker"
         fake.write_text(DOCKER.replace("LOG", str(act.path / "log")).replace("CONFIG", str(config))
@@ -131,7 +128,6 @@ def test_several_apps_one_after_the_other(admin, pi):  # noqa: F811
     ops = admin.call("POST", "/hosts/1/install", {"apps": ["ntfy", "jellyfin", "ntfy", "homarr"]}).json()
     assert [o["target"] for o in ops] == ["ntfy", "jellyfin", "homarr"]
     assert operations.open_operations() == [ops[0]["id"]]
-    assert admin.call("POST", "/hosts/1/install", {"apps": ["grafana"]}).json()["code"] == "busy"
     operations.change(ops[0]["id"], status="failed")
     assert operations.open_operations() == [ops[1]["id"]]  # one that fails doesn't stop the others
     assert admin.call("DELETE", f"/operations/{ops[2]['id']}").status_code == 204

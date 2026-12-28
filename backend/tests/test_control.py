@@ -65,6 +65,7 @@ def act(tmp_path, monkeypatch):
     source = ACT.read_text().replace('LIB = "/usr/local/lib/patfixit-fleet"', f"LIB = {str(lib)!r}")
     source = source.replace('OPS = "/var/lib/patfixit-fleet-ops"', f"OPS = {str(tmp_path / 'ops')!r}")
     source = source.replace(f'PATH = "{m.PATH}"', f"PATH = {env['PATH']!r}")
+    source = source.replace("/run/patfixit.lock", str(tmp_path / "change.lock"))
     assert str(tmp_path / "ops") in source and str(bin_) in source and str(lib) in source
     runner.write_text(source)
 
@@ -198,7 +199,7 @@ def test_roles(admin, pi, add_user):
     assert op.status_code == 202 and op.json()["status"] == "queued" and op.json()["by"] == "otto"
     assert "output" not in viewer.call("GET", f"/operations/{op.json()['id']}").json()
     assert "output" in operator.call("GET", f"/operations/{op.json()['id']}").json()
-    assert go(admin, "container.start", "web").json()["code"] == "busy"
+    assert "Waits" in go(admin, "container.start", "web").json()["note"]
 
 
 def test_risky_actions_need_a_new_code(admin, pi, db):

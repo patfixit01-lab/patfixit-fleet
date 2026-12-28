@@ -40,7 +40,7 @@ def test_one_action_on_many_servers(admin, three):
     a = several(admin, "apps.check").json()
     assert [x.get("status") for x in a] == ["queued", "queued", None] and "only look" in a[2]["error"]
     assert len(operations.open_operations()) == 2  # both at once
-    assert "still running" in several(admin, "apps.backup", [1]).json()[0]["error"]
+    assert "Waits" in several(admin, "apps.backup", [1]).json()[0]["note"]
     assert len(admin.call("GET", f"/operations?batch={a[0]['batch']}").json()) == 2
 
 

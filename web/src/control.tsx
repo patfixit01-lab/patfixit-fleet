@@ -6,7 +6,7 @@ import { useFreshCode } from "./fresh";
 import { Output } from "./output";
 import { message, Notice, useLoad, when } from "./ui";
 
-type Place = Pick<HostDetails, "id" | "name" | "address">;
+type Place = Pick<HostDetails, "id" | "name"> & { address?: string };
 interface Control { newest: boolean; can: (action: string) => Action | undefined; ask: (action: string, target?: string) => void; busy: boolean }
 const Context = createContext<Control>({ newest: false, can: () => undefined, ask: () => undefined, busy: false });
 
@@ -29,7 +29,8 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
   const [mine, setMine] = useState<string>();  // started here: scroll to its result
   const [going, setGoing] = useState(false);  // started here and not ended yet. The list below knows that only later
   const usable = host.control && host.status === "active";
-  const running = recent.data?.find((o) => o.status === "queued" || o.status === "running");
+  // The list begins with the newest. What runs comes before what waits.
+  const running = recent.data?.find((o) => o.status === "running") ?? recent.data?.findLast((o) => o.status === "queued");
   const busy = going || !!running;
   // An action that someone else started shows up here as well.
   useEffect(() => { if (running) setShown((s) => s ?? running.id); }, [running]);
@@ -52,7 +53,7 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
             const some = names.map((n) => general.find((a) => a.action === n)).filter((a): a is Action => !!a);
             return some.length > 0 && (
               <section key={title} className="control" aria-label={title}><h3>{title}</h3>
-                {some.map((a) => <button key={a.action} title={a.effect} className={a.action === "host.poweroff" ? "danger" : ""} disabled={busy}
+                {some.map((a) => <button key={a.action} title={a.effect} className={a.action === "host.poweroff" ? "danger" : ""} disabled={busy && title === "Power"}
                   onClick={() => setAsked({ action: a, target: "" })}>{a.label}</button>)}
               </section>
             );
@@ -88,7 +89,7 @@ export function Question({ host, action, target, close, started }:
     <dialog ref={box} onClose={close} aria-labelledby="question">
       <form method="dialog" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         <h2 id="question">{action.label}{target && `: ${target}`}</h2>
-        <p>On <strong>{host.name}</strong> ({host.address}). {action.effect}</p>
+        <p>On <strong>{host.name}</strong>{host.address && ` (${host.address})`}. {action.effect}</p>
         {field}
         <Notice>{bad}</Notice>
         <div className="row">
@@ -106,7 +107,27 @@ const TONE: Record<Operation["status"], [string, string]> = {
 const isOpen = (o: Operation) => o.status === "queued" || o.status === "running";
 
 export function Status({ op }: { op: Operation }) {
-  return <span className={`state ${TONE[op.status][0]}`}>{TONE[op.status][1]}</span>;
+  const waits = op.status === "queued" && !!op.note;
+  return <span className={`state ${TONE[op.status][0]}`}>{waits ? "Waits" : TONE[op.status][1]}</span>;
+}
+
+/** Link to what is new in an app. Read it before an update. */
+export function Notes({ link, name }: { link: string; name: string }) {
+  return link ? <a href={link} target="_blank" rel="noreferrer" aria-label={`What's new in ${name}`}>What's new</a> : null;
+}
+
+/** The same action once more, with the same question and the same checks as the first time. */
+function Again({ op, started }: { op: Operation; started: (id: string) => void }) {
+  const { data } = useLoad<Action[]>("/actions");
+  const [asked, setAsked] = useState(false);
+  const action = data?.find((a) => a.action === op.action);
+  if (!action) return null;
+  return (
+    <>
+      <button onClick={() => setAsked(true)}>Try again</button>
+      {asked && <Question host={{ id: op.host_id, name: op.host }} action={action} target={op.target} close={() => setAsked(false)} started={(id) => { setAsked(false); started(id); }} />}
+    </>
+  );
 }
 
 function took(op: Operation): string {
@@ -116,7 +137,8 @@ function took(op: Operation): string {
 }
 
 /** One action, with output that grows while it runs. */
-export function Live({ id, close, ended, jump = false }: { id: string; jump?: boolean; close?: () => void; ended?: () => void }) {
+export function Live({ id: first, close, ended, jump = false }: { id: string; jump?: boolean; close?: () => void; ended?: () => void }) {
+  const [id, setId] = useState(first);  // "Try again" shows the new one here
   const [op, setOp] = useState<Operation>();
   const [bad, setBad] = useState("");
   const top = useRef<HTMLElement>(null);
@@ -136,6 +158,7 @@ export function Live({ id, close, ended, jump = false }: { id: string; jump?: bo
     void load();
     return () => { on = false; clearTimeout(timer); };
   }, [id, ended]);
+  const cancel = async () => { try { await api("DELETE", `/operations/${id}`); setBad(""); } catch (e) { setBad(message(e)); } };
   // Docker only repeats the name of the container. That says nothing.
   const output = op?.output?.trim() === op?.target ? "" : op?.output ?? "";
   return (
@@ -144,10 +167,12 @@ export function Live({ id, close, ended, jump = false }: { id: string; jump?: bo
       {op && (
         <>
           <div className="row" role="status"><strong>{op.label}{op.target && `: ${op.target}`}</strong><Status op={op} /><small>{took(op)}</small>
+            {op.status === "queued" && op.note && <button onClick={cancel}>Cancel</button>}
+            {op.status === "failed" && <Again op={op} started={setId} />}
             {close && !isOpen(op) && <button onClick={close}>Close</button>}</div>
           {op.note && op.note !== "Done" && <p>{op.note}</p>}
           {output ? <Output text={output} running={isOpen(op)} />
-            : isOpen(op) && <p className="dim">Waiting for the first message. You can leave this page, it goes on.</p>}
+            : isOpen(op) && !(op.status === "queued" && op.note) && <p className="dim">Waiting for the first message. You can leave this page, it goes on.</p>}
         </>
       )}
     </section>
@@ -155,7 +180,7 @@ export function Live({ id, close, ended, jump = false }: { id: string; jump?: bo
 }
 
 export function ContainerButtons({ c, hostId }: { c: Container; hostId: number }) {
-  const { can, ask, busy, newest } = useContext(Context);
+  const { can, ask, newest } = useContext(Context);
   const [open, setOpen] = useState<"" | "logs" | "inspect">("");
   const logs = open === "logs";
   if (!can("container.start") || c.project === "patfixit-fleet") return null;
@@ -163,7 +188,7 @@ export function ContainerButtons({ c, hostId }: { c: Container; hostId: number }
   return (
     <>
       <div className="buttons">
-        {names.map((n) => can(n) && <button key={n} disabled={busy} aria-label={`${can(n)!.label} ${c.name}`} onClick={() => ask(n, c.name)}>{can(n)!.label}</button>)}
+        {names.map((n) => can(n) && <button key={n} aria-label={`${can(n)!.label} ${c.name}`} onClick={() => ask(n, c.name)}>{can(n)!.label}</button>)}
         <button aria-expanded={logs} aria-label={`Logs of ${c.name}`} onClick={() => setOpen(logs ? "" : "logs")}>{logs ? "Hide logs" : "Logs"}</button>
         {newest && <button aria-expanded={open === "inspect"} aria-label={`Details of ${c.name}`} onClick={() => setOpen(open === "inspect" ? "" : "inspect")}>
           {open === "inspect" ? "Hide details" : "Details"}</button>}
@@ -222,13 +247,13 @@ export const serviceActions = (running: boolean, safe = true) =>
   running ? ["service.restart", ...(safe ? ["service.stop"] : [])] : ["service.start"];
 
 function ServiceButtons({ name, running, safe, hostId }: { name: string; running: boolean; safe?: boolean; hostId: number }) {
-  const { can, ask, busy } = useContext(Context);
+  const { can, ask } = useContext(Context);
   const [logs, setLogs] = useState(false);
   if (!can("service.restart")) return null;
   return (
     <>
       <div className="buttons">
-        {serviceActions(running, safe).map((n) => can(n) && <button key={n} disabled={busy} aria-label={`${can(n)!.label} ${name}`} onClick={() => ask(n, name)}>
+        {serviceActions(running, safe).map((n) => can(n) && <button key={n} aria-label={`${can(n)!.label} ${name}`} onClick={() => ask(n, name)}>
           {can(n)!.label.replace(" service", "")}</button>)}
         <button aria-expanded={logs} aria-label={`Logs of ${name}`} onClick={() => setLogs(!logs)}>{logs ? "Hide logs" : "Logs"}</button>
       </div>
@@ -307,9 +332,9 @@ function AppsList({ host, can, ask, busy }: { host: HostDetails } & Omit<Control
             <li key={a.name}>
               <div className="grow"><strong>{a.name}</strong><small>{a.description}{c && `, ${c.health || c.state}`}</small>
                 {c && closed(c.ports) && <small>{a.database ? "Only this server can reach it, for safety." : "Only this server can open it, until you open it to the network."}</small>}
-                {a.hint && <small className="hint">{a.hint}</small>}</div>
+                {a.hint && <small className="hint">{a.hint}</small>}{a.notes && <small><Notes link={a.notes} name={a.name} /></small>}</div>
               {open && <a className="button" href={`http://${host.address}:${a.port}`} target="_blank" rel="noreferrer">Open</a>}
-              {[...(c && !a.database ? [closed(c.ports) ? "app.share" : ""] : []), "app.update", "app.remove"].map((n) => can(n) && <button key={n} disabled={busy} aria-label={`${can(n)!.label} ${a.name}`}
+              {[...(c && !a.database ? [closed(c.ports) ? "app.share" : ""] : []), "app.update", "app.remove"].map((n) => can(n) && <button key={n} aria-label={`${can(n)!.label} ${a.name}`}
                 onClick={() => ask(n, a.name)}>{can(n)!.label}</button>)}
             </li>
           );
@@ -321,7 +346,7 @@ function AppsList({ host, can, ask, busy }: { host: HostDetails } & Omit<Control
           <input type="search" aria-label="Search apps" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
           <ul className="list">{others.map((a) => (
             <li key={a.name}><div className="grow"><strong>{a.name}</strong><small>{a.description}</small></div>
-              <button disabled={busy} aria-label={`Install ${a.name}`} onClick={() => ask("app.deploy", a.name)}>Install</button></li>
+              <button aria-label={`Install ${a.name}`} onClick={() => ask("app.deploy", a.name)}>Install</button></li>
           ))}</ul>
         </>
       ) : <button className="spaced" onClick={() => setAll(true)}>Install an app ({data.apps.length - installed.length} available)</button>)}

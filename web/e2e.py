@@ -158,6 +158,15 @@ def several_apps(page):
     expect(link).to_be_visible(timeout=60000)
     assert page.request.get(link.get_attribute("href")).ok, "Dozzle doesn't answer from the network"
     no_sideways_scroll(page, "25-opened")
+    # Two apps with one click. The second one waits for the first.
+    for name in ("patfixit_dozzle", "patfixit_ntfy"):
+        page.get_by_label(re.compile(f"Choose {name} on")).check()
+    chosen = page.get_by_label("Chosen apps")
+    chosen.get_by_role("button", name="Restart 2").click()
+    confirm_it(page, "Restart")
+    expect(chosen).to_contain_text("2 of 2 done", timeout=120000)
+    no_sideways_scroll(page, "30-several")
+    chosen.get_by_role("button", name="Close").click()
     page.get_by_role("link", name="Manage servers").click()
     expect(page.get_by_role("button", name="Install system updates")).to_be_visible()
     act(page, "Check for system updates", "Check for system updates", seconds=300)
