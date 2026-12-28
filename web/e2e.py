@@ -321,6 +321,7 @@ def customers(page):
     answer_if_asked(page)
     expect(page.locator(".sees summary")).to_have_text("Sees: nothing yet")
     page.get_by_label("Acme", exact=True).click()
+    answer_if_asked(page)
     expect(page.locator(".sees summary")).to_have_text("Sees: Acme")
     no_sideways_scroll(page, "22-customers")
 
