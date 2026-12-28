@@ -159,8 +159,8 @@ try:
     print({k: sum(i["kind"] == k for i in items) for k in kinds}, flush=True)
     assert {"server", "service", "unit", "interface"} <= kinds
     assert any(i["data"]["addresses"] and i["data"]["mac"] for i in items if i["kind"] == "interface")
-    pg = next(i for i in call("GET", "/integrations") if i["key"] == "postgres")
-    assert pg["state"] == "available" and call("POST", "/integrations", {"item_id": pg["item_id"]})["health"] == "ok"
+    wait("PostgreSQL is checked without a click", 150, lambda: any(
+        i["key"] == "postgres" and i["state"] == "installed" and i["health"] == "ok" for i in call("GET", "/integrations")))
     if any(i["name"] == "W3SVC" for i in items):  # the web server of Windows goes, and comes back
         for step, word in (("Stop-Service W3SVC -Force", "gone"), ("Start-Service W3SVC", "back")):
             powershell(step)

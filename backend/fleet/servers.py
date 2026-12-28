@@ -35,6 +35,7 @@ from .auth import (
     own_host,
     problem,
 )
+from .catalog import DATABASES, HINTS, product_of
 from .config import get_settings
 from .customers import named
 from .models import Host, JoinCode, Metric, Setting
@@ -301,8 +302,15 @@ def running(c: Reader, db: Db) -> list[dict[str, Any]]:
         of = {"host_id": h.id, "host": h.name, "address": h.address, "customer": h.customer, "control": h.control,
               "online": is_online(h), "agent": agent_of(h), "platform": platform_of(h)}
         known = h.containers or {}
-        found += [of | x | {"kind": "container"} for x in known.get("containers", [])]
+        for x in known.get("containers", []):
+            product = product_of("container", x["name"], x["image"])
+            named = re.fullmatch(r"patfixit_([a-z0-9][a-z0-9-]*)", x["name"])  # not its helpers, such as immich_db
+            app = named.group(1) if named else ""
+            found.append(of | x | {"kind": "container", "product": product.name if product else "", "app": app,
+                                   "hint": HINTS.get(app, ""), "database": app in DATABASES})
         found += [of | {"kind": "service", "name": x["name"], "image": x["description"], "state": "running",
+                        "product": p.name if (p := product_of("service", x["name"])) else "", "app": "", "hint": "",
+                        "database": False,
                         "health": "", "restarts": 0, "started_at": "", "exit_code": 0, "project": "", "cpu": None,
                         "memory": None, "ports": ", ".join(str(p) for p in x["ports"])}
                   for x in known.get("services", [])]
@@ -333,9 +341,22 @@ def host(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
     day = now() - timedelta(hours=24)
     rows = db.scalars(select(Metric).where(Metric.host_id == h.id, Metric.at > day).order_by(Metric.at))
     history = [[int(m.at.timestamp()), m.cpu, m.memory, m.disk, m.temperature] for m in rows]
-    termix = db.get(Setting, "termix")
-    return show(h, c.role == "admin", details=True) | {
-        "history": history, "ssh": {"termix": termix.value if termix else "", "port": h.port}}
+    saved = db.get(Setting, "termix")
+    return show(h, c.role == "admin", details=True) | {"history": history, "ssh": {
+        "termix": (saved.value if saved else "") or page_of(db, c, "termix"), "port": h.port,
+        "desktop": page_of(db, c, "guacamole")}}
+
+
+def page_of(db: Session, c: Caller, key: str) -> str:
+    """The address of an app that Fleet found on one of the servers this caller sees, when the network can open it."""
+    for h in db.scalars(select(Host).where(Host.status == "active", own(c, Host.id)).order_by(Host.id)):
+        for x in (h.containers or {}).get("containers", []) if is_online(h) else []:
+            product = product_of("container", x["name"], x["image"])
+            if product and product.key == key and x["state"] == "running":
+                port = re.search(rf"0\.0\.0\.0:(\d+)->{product.port}/tcp", x["ports"])
+                if port:
+                    return f"http://{h.address}:{port.group(1)}"
+    return ""
 
 
 @router.post("/hosts/{host_id}/approve", status_code=204)

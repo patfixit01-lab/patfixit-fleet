@@ -1,69 +1,16 @@
-/** The command center: a command line, and everything that runs on all servers, on one page. */
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+/** Two tabs of the command center: the command line, and everything that runs on all servers. */
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { type Action, api, type Host, type Running, type Said as Answer } from "./api";
-import { Live, Question, Said, serviceActions } from "./control";
-import { DiscoveryPanel } from "./discovery";
+import { closed, Said, serviceActions } from "./control";
 import { ContainerState, rank } from "./servers";
-import { NAMES } from "./several";
 import { message, Notice, size, useLoad } from "./ui";
 
-type Asked = { host: Pick<Host, "id" | "name" | "address">; action: Action; target: string };
-const usable = (h: Host) => h.control && h.status === "active" && h.online;
-
-function whyNot(h: Host): string {
-  if (h.status === "waiting") return "waits for approval";
-  if (h.status === "blocked") return "is blocked, because its SSH host key changed";
-  if (!h.online) return `doesn't answer. ${h.error}`.trim();
-  return 'was joined as "Look only". Connect it again with "Look and control"';
-}
-
-export function CommandCenter() {
-  const { data: hosts, error } = useLoad<Host[]>("/hosts", 10);
-  const { data: actions } = useLoad<Action[]>("/actions");
-  const running = useLoad<Running[]>("/running", 10);
-  const [asked, setAsked] = useState<Asked>();
-  const [shown, setShown] = useState<string>();
-  const can = useCallback((name: string) => actions?.find((a) => a.action === name), [actions]);
-  const ask = useCallback((host: Asked["host"], name: string, target: string) => {
-    const action = can(name);
-    if (action) setAsked({ host, action, target });
-  }, [can]);
-  const started = useCallback((id: string) => { setAsked(undefined); setShown(id); }, []);
-  const reload = running.reload;
-  // The server reads its containers again right after an action. That takes a moment.
-  const ended = useCallback(() => { setTimeout(() => void reload(true), 3000); }, [reload]);
-  const ready = hosts?.filter(usable) ?? [];
-  const others = hosts?.filter((h) => !usable(h)) ?? [];
-  const many = NAMES.map(can).filter((a): a is Action => !!a);
-  return (
-    <>
-      <h1>Command center</h1>
-      <Notice>{error || running.error}</Notice>
-      {hosts?.length === 0 && <p>No server is connected yet. Connect one under <a href="#servers">Servers</a>.</p>}
-      {others.length > 0 && (
-        <div className="notice warn">
-          {ready.length ? "Not all servers can be controlled now:" : "No server can be controlled now:"}
-          <ul>{others.map((h) => <li key={h.id}><a href={h.status === "waiting" ? "#servers" : `#servers/${h.id}`}>{h.name}</a> {whyNot(h)}</li>)}</ul>
-        </div>
-      )}
-      {ready.length > 0 && <CommandLine hosts={ready} ask={ask} />}
-      {asked && <Question {...asked} close={() => setAsked(undefined)} started={started} />}
-      {shown && <Live key={shown} id={shown} jump close={() => setShown(undefined)} ended={ended} />}
-      <DiscoveryPanel />
-      {ready.filter((h) => h.platform !== "windows").length > 1 && many.length > 0 && (
-        <>
-          <h2>On many servers</h2>
-          <section className="control" aria-label="On many servers">{many.map((a) => <a key={a.action} className="button" href={`#command/${a.action}`}>{a.label}</a>)}</section>
-        </>
-      )}
-      {running.data && <Everything rows={running.data} several={(hosts?.length ?? 0) > 1} can={can} ask={ask} />}
-    </>
-  );
-}
+export type Ask = (host: Pick<Host, "id" | "name" | "address">, action: string, target: string) => void;
+type Can = (name: string) => Action | undefined;
 
 interface Result { id: number; line: string; host: string; answer?: Answer; bad?: string }
 
-function CommandLine({ hosts, ask }: { hosts: Host[]; ask: (host: Host, action: string, target: string) => void }) {
+export function CommandLine({ hosts, ask }: { hosts: Host[]; ask: Ask }) {
   const { data: help } = useLoad<{ command: string; what: string }[]>("/console");
   const [on, setOn] = useState<number[]>(hosts.slice(0, 1).map((h) => h.id));  // a server that comes back later is never chosen by itself
   const [line, setLine] = useState("");
@@ -146,18 +93,21 @@ function pageOf(r: Running): string | undefined {
   return port && `http${port === "443" || port.endsWith("443") ? "s" : ""}://${r.address}:${port}`;
 }
 
-function Everything({ rows, several, can, ask }: { rows: Running[]; several: boolean; can: (n: string) => Action | undefined; ask: (host: Asked["host"], action: string, target: string) => void }) {
+export function Everything({ rows, several, can, ask }: { rows: Running[]; several: boolean; can: Can; ask: Ask }) {
   const [search, setSearch] = useState("");
   const [troubled, setTroubled] = useState(false);
-  const found = useMemo(() => rows.filter((r) => (!troubled || rank(r) < 2 || !r.online)
-    && `${r.name} ${r.image} ${r.host} ${r.customer} ${r.project}`.toLowerCase().includes(search.toLowerCase()))
-    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.host.localeCompare(b.host)), [rows, search, troubled]);
+  const [server, setServer] = useState("");
+  const servers = [...new Map(rows.map((r) => [r.host_id, r.host]))];
+  const found = useMemo(() => rows.filter((r) => (!troubled || rank(r) < 2 || !r.online) && (!server || r.host_id === Number(server))
+    && `${r.name} ${r.product} ${r.image} ${r.host} ${r.customer} ${r.project}`.toLowerCase().includes(search.toLowerCase()))
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.host.localeCompare(b.host)), [rows, search, troubled, server]);
   return (
     <>
-      <h2>All apps</h2>
       <p>Containers, and apps outside Docker that listen on the network. New ones show up within a minute.</p>
       <div className="row filter">
         <input type="search" aria-label="Search apps" placeholder={several ? "App, server or customer" : "Search"} value={search} onChange={(e) => setSearch(e.target.value)} />
+        {servers.length > 1 && <select aria-label="Server" value={server} onChange={(e) => setServer(e.target.value)}><option value="">All servers</option>
+          {servers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>}
         <label className="check"><input type="checkbox" checked={troubled} onChange={(e) => setTroubled(e.target.checked)} />Not running or unhealthy</label>
       </div>
       <p className="dim" role="status">{found.length} of {rows.length} {rows.length === 1 ? "app" : "apps"}</p>
@@ -166,25 +116,39 @@ function Everything({ rows, several, can, ask }: { rows: Running[]; several: boo
   );
 }
 
-function Row({ r, can, ask }: { r: Running; can: (n: string) => Action | undefined; ask: (host: Asked["host"], action: string, target: string) => void }) {
+function Row({ r, can, ask }: { r: Running; can: Can; ask: Ask }) {
   const [logs, setLogs] = useState(false);
+  const [open, setOpen] = useState(false);
   const fleet = r.project === "patfixit-fleet";
   const control = r.control && r.online && !!can("container.start") && !fleet;
   const names = r.kind === "service" ? serviceActions(true) : r.state === "running" || r.state === "restarting" ? ["container.restart", "container.stop"] : ["container.start"];
   const shown = r.name.replace(/\.service$/, "");
   const page = pageOf(r);
+  const local = r.kind === "container" && r.online && closed(r.ports) && !fleet;
+  const share = local && control && r.app && !r.database && (can("app.share")?.since ?? 99) <= r.agent ? can("app.share") : undefined;
+  const more = control && r.app ? [...(r.database || local ? [] : ["app.unshare"]), "app.update", "app.remove"].map(can).filter((a): a is Action => !!a && a.since <= r.agent) : [];
   useEffect(() => { if (!r.online) setLogs(false); }, [r.online]);
   return (
     <li className={r.online ? "" : "old"}>
-      <div className="grow"><strong>{shown}</strong><small><a href={`#servers/${r.host_id}`}>{r.host}</a>, {r.image || "outside Docker"}</small></div>
+      <div className="grow"><strong>{r.product || shown}</strong><small><a href={`#servers/${r.host_id}`}>{r.host}</a>, {r.product && `${shown}, `}{r.image || "outside Docker"}</small></div>
       {r.online ? <ContainerState c={r} /> : <span className="state bad">Server offline</span>}
       <small className="numbers">{r.kind === "service" ? `Port ${r.ports}` : <>{r.cpu !== null && `${r.cpu.toFixed(1)}% CPU`}{r.memory !== null && `, ${size(r.memory)}`}</>}</small>
       {(control || page) && (
         <div className="buttons">
           {page && <a className="button" href={page} target="_blank" rel="noreferrer" aria-label={`Open ${shown} on ${r.host}`}>Open</a>}
+          {share && <button className="primary" aria-label={`${share.label} ${r.app} on ${r.host}`} onClick={() => ask({ id: r.host_id, name: r.host, address: r.address }, share.action, r.app)}>{share.label}</button>}
           {control && names.map((n) => can(n) && <button key={n} aria-label={`${can(n)!.label} ${shown} on ${r.host}`}
             onClick={() => ask({ id: r.host_id, name: r.host, address: r.address }, n, r.name)}>{can(n)!.label.replace(" service", "")}</button>)}
           {control && r.agent >= 2 && <button aria-expanded={logs} aria-label={`Logs of ${shown} on ${r.host}`} onClick={() => setLogs(!logs)}>{logs ? "Hide logs" : "Logs"}</button>}
+          {(more.length > 0 || r.hint) && <button aria-expanded={open} aria-label={`More for ${shown} on ${r.host}`} onClick={() => setOpen(!open)}>{open ? "Less" : "More"}</button>}
+        </div>
+      )}
+      {local && <small className="wide">{r.database ? "Only this server can reach it, for safety." : "Only this server can open it so far."}</small>}
+      {open && (
+        <div className="more">
+          {r.hint && <p>{r.hint}</p>}
+          <div className="control">{more.map((a) => <button key={a.action} aria-label={`${a.label} ${r.app} on ${r.host}`} title={a.effect}
+            onClick={() => ask({ id: r.host_id, name: r.host, address: r.address }, a.action, r.app)}>{a.label}</button>)}</div>
         </div>
       )}
       {logs && <Said hostId={r.host_id} line={(n) => (r.kind === "service" ? `journalctl -u ${r.name} -n ${n}` : `docker logs --tail ${n} ${r.name}`)} long />}

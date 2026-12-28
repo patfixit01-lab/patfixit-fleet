@@ -34,6 +34,8 @@ Decided on 25 December 2026. They answer the open questions in [IMPLEMENTATION_R
 | 28 | An integration is a health check without a password for now. Each connection to an API of another product comes on its own, with its own approval and the smallest right that product has |
 | 29 | The SSH button of a server opens the owner's Termix. Fleet itself still opens no shell (27 December 2026) |
 | 30 | A user sees only the customers that an admin chose. Another customer's server answers like one that doesn't exist (27 December 2026) |
+| 31 | Fleet checks the health of apps it knows without asking first. It sends no password and changes nothing. Changes this from "ask" to "auto" for new installations (27 December 2026) |
+| 32 | An admin can open an app to the network that PatFixIt keeps on its server. It takes a new code and never works for databases (27 December 2026) |
 
 ## Open
 

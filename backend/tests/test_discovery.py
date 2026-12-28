@@ -52,7 +52,7 @@ BASE = {
 def put(db, number=1, platform="linux", age=0, **change):
     h = db.get(Host, number)
     h.containers = ContainerReport.model_validate(BASE | change).model_dump()
-    h.system = {"disks": [], "os": "Debian 13", "kernel": "6.12", "agent": 3, "platform": platform}
+    h.system = {"disks": [], "os": "Debian 13", "kernel": "6.12", "agent": 4, "platform": platform}
     h.seen_at = now() - timedelta(minutes=age)
     db.commit()
 
@@ -62,9 +62,19 @@ def one(admin, join, db):  # noqa: F811
     join(control=True)
     admin.call("POST", "/hosts/1/approve")
     put(db)
+    admin.call("PATCH", "/discovery", {"onboarding": "ask"})
     assert discovery.due()
     discovery.scan()
     return 1
+
+
+def test_known_apps_are_checked_without_a_click(admin, join, db):  # noqa: F811
+    join(control=True)
+    admin.call("POST", "/hosts/1/approve")
+    put(db)
+    discovery.scan()
+    assert [(i["name"], i["state"]) for i in admin.call("GET", "/integrations").json() if i["state"] == "installed"] \
+        == [("jellyfin", "installed"), ("nginx.service", "installed")]
 
 
 def changes(admin):

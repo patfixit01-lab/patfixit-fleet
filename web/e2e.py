@@ -91,6 +91,7 @@ def type_command(page, line):
 def command_center(page):
     """The command line, and everything that runs, with an app in Docker and one outside it."""
     page.get_by_role("link", name="Command center").click()
+    page.get_by_role("link", name="Command line", exact=True).click()
     answer = page.locator(".console article").first
     type_command(page, "docker ps")
     expect(answer.locator("pre")).to_contain_text("patfixit-fleet-app-1", timeout=30000)
@@ -106,6 +107,7 @@ def command_center(page):
     confirm_it(page, "Restart")
     expect(page.locator(".live strong").first).to_contain_text("patfixit_it-tools")
     expect(page.locator(".live .state")).to_have_text("Done", timeout=60000)
+    page.get_by_role("link", name="Apps", exact=True).click()
     # Nobody told Fleet about this app. It finds it by itself.
     app = page.locator(".containers > li", has_text="fleet-test-app")
     expect(app).to_be_visible(timeout=60000)
@@ -125,9 +127,49 @@ def command_center(page):
     act(page, "Start service fleet-test-app.service", "Start service")
 
 
-def discovery(page):
-    """The app from before is known, stopped and started again: a change, a check that an admin approves, and the review."""
+def several_apps(page):
+    """Two apps in one go. One of them listens on the server only, and is opened to the network."""
     page.get_by_role("link", name="Command center").click()
+    page.get_by_role("link", name="Install apps").click()
+    for name in ("dozzle", "ntfy"):
+        page.get_by_label("Search the catalog").fill(name)
+        page.locator(".catalog label", has_text=name).click()
+    page.get_by_label("Search the catalog").fill("")
+    no_sideways_scroll(page, "23-install")
+    install = page.get_by_role("button", name=re.compile("Install 2 apps"))
+    install.click()
+    code = page.locator("form:has(.catalog)").get_by_label("New code from your authenticator app")
+    for later in (0, 30):
+        page.wait_for_timeout(1500)
+        if code.count():
+            code.fill(pyotp.TOTP(secrets["boss"]).at(time.time() + later))
+            install.click()
+    try:
+        expect(page.get_by_role("heading", name="2 of 2 installed")).to_be_visible(timeout=600000)
+    finally:
+        no_sideways_scroll(page, "24-installed")
+    page.get_by_role("link", name="Open the apps").click()
+    app = page.locator(".containers > li", has_text="patfixit_dozzle,")
+    app.get_by_role("button", name="Open to the network").click(timeout=60000)
+    confirm_it(page, "Open to the network")
+    expect(page.locator(".live strong").first).to_contain_text("Open to the network")
+    expect(page.locator(".live .state")).to_have_text("Done", timeout=120000)
+    link = app.get_by_role("link", name="Open")
+    expect(link).to_be_visible(timeout=60000)
+    assert page.request.get(link.get_attribute("href")).ok, "Dozzle doesn't answer from the network"
+    no_sideways_scroll(page, "25-opened")
+    page.get_by_role("link", name="Manage servers").click()
+    expect(page.get_by_role("button", name="Install system updates")).to_be_visible()
+    act(page, "Check for system updates", "Check for system updates", seconds=300)
+    no_sideways_scroll(page, "26-manage")
+    page.get_by_role("link", name="Servers", exact=True).click()
+    page.locator(".host").click()
+
+
+def discovery(page):
+    """The app from before is known, stopped and started again: a change, a check that starts by itself, and the review."""
+    page.get_by_role("link", name="Command center").click()
+    page.get_by_role("link", name="Discovery", exact=True).click()
     panel = page.get_by_label("Infrastructure discovery")
     panel.get_by_role("button", name="Scan now").click()
     expect(panel.get_by_role("button", name="Scan now")).to_be_enabled(timeout=60000)
@@ -139,10 +181,7 @@ def discovery(page):
     no_sideways_scroll(page, "18-changes")
     page.get_by_role("link", name="Integrations").click()
     app = page.locator(".containers > li", has_text="fleet-found")
-    app.get_by_role("button", name="Add integration").click()
-    expect(app).to_contain_text(":8098/ once a minute")
-    app.get_by_role("button", name="Approve").click()
-    expect(app.locator(".state")).to_have_text("Answers", timeout=30000)
+    expect(app.locator(".state")).to_have_text("Answers", timeout=100000)  # a round is a minute
     no_sideways_scroll(page, "19-integrations")
     page.get_by_role("link", name="Inventory").click()
     expect(page.locator(".list li", has_text="fleet-test-app").first).to_be_visible(timeout=30000)
@@ -165,6 +204,7 @@ def lose_and_find_again(page):
     expect(page.locator(".host .state")).to_have_text("Offline", timeout=90000)
     page.get_by_role("link", name="Command center").click()
     expect(page.locator(".notice.warn")).to_contain_text("doesn't answer")
+    page.get_by_role("link", name="Command line", exact=True).click()
     sudo("systemctl", "start", "ssh.service")
     expect(page.get_by_label("Command", exact=True)).to_be_visible(timeout=120000)
     # While SSH is off, "no answer from the server" is the right answer. Nothing else is.
@@ -285,6 +325,7 @@ def connect_this_machine(desk, phone):
     if "--docker" in sys.argv:
         control_this_machine(desk)
     if "--docker" in sys.argv:
+        several_apps(desk)
         discovery(desk)
     lose_and_find_again(desk)
     desk.get_by_role("link", name="Overview").click()

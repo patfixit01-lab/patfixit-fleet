@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased: control center
+
+### Added
+- The command center has tabs: **Apps, Install apps, Manage servers, Command line, Many servers, Discovery**. All buttons from before are still there.
+- **Install several apps in one go.** They go one after the other, and one that fails doesn't stop the rest.
+- **Open to the network** and **Only on the server** for each app. Portainer, Termix, Dockhand, Yacht, Dozzle, Glances, cAdvisor, Guacamole and Nginx Proxy Manager's admin page listen on their server only. Until now Fleet installed them without saying so, and without a way to open them.
+- **How to log in the first time**, for each app that needs it. For Portainer also that its setup ends after 5 minutes.
+- **Install system updates, Check for system updates, Test the last backup**, on one or many servers.
+- 40 more apps are recognized, among them the 13 of the PatFixIt catalog that were not.
+- The SSH button finds Termix and Guacamole on your servers by itself.
+- A test on GitHub installs each of the 36 apps for real, on x86 and ARM, each week.
+
+### Changed
+- New installations of Fleet check the health of known apps without asking first. If you changed the discovery settings before, yours stay. No password is used.
+- Fleet's program on servers is version 4. **Run "Add server" again on each server** for the new actions. Its history and customer stay, and everything from before works until then.
+
+### Not tested
+- System updates on a real server with updates of Docker.
+
 ## Unreleased: separate customers
 
 ### Added

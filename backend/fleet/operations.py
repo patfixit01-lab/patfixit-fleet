@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from . import audit, poller
 from .auth import ROLES, Caller, Db, Reader, client_ip, now, own, own_host, problem
+from .catalog import DATABASES, HINTS
 from .db import get_engine
 from .models import Host, Operation
 from .poller import KeyChanged, Target, Trouble
@@ -62,12 +63,24 @@ ACTIONS = {
                          "PatFixIt gets the new version, makes a backup first if the app has a database, and goes "
                          "back to the old version if the new one fails."),
     "app.remove": Action("Remove", "app", "admin", True, "Removes the containers of this app. Its data stays."),
+    "app.share": Action("Open to the network", "app", "admin", True,
+                        "Everyone in your network can then open it. Some of these apps can control the whole server, "
+                        "and some have no password of their own. It restarts for a moment."),
+    "app.unshare": Action("Only on the server", "app", "admin", True,
+                          "The network can't open it any more. It restarts for a moment."),
     "apps.check": Action("Check for updates", "", "operator", False, "Only looks. Nothing changes.",
                          ((10, "Updates are available"),)),
     "apps.update": Action("Update all apps", "", "operator", True,
                           "One app after the other. An update that fails goes back to the old version."),
     "apps.backup": Action("Back up now", "", "operator", False,
                           "Some apps with a database are away for a moment, one after the other."),
+    "apps.verify": Action("Test the last backup", "", "operator", False,
+                          "Reads the newest backup from start to end. Nothing changes."),
+    "system.check": Action("Check for system updates", "", "operator", False, "Only looks. Nothing is installed.",
+                           ((10, "Updates are available"),)),
+    "system.update": Action("Install system updates", "", "admin", True,
+                            "Updates the packages of the system. When Docker is one of them, all apps restart. The "
+                            "server itself doesn't restart."),
     "host.diagnose": Action("Run a check-up", "", "operator", False, "Only looks. Nothing changes.",
                             ((1, "Found something, see the output"),)),
     "host.cleanup": Action("Clean up images", "", "admin", True,
@@ -78,14 +91,17 @@ ACTIONS = {
                             "Someone has to switch it on again by hand. Fleet can't tell when it is safe to unplug.",
                             ((0, "The server began to switch off. Fleet can't tell when it is safe to unplug."),)),
 }
-NEWER = ("service.start", "service.stop")  # servers with the first version of the program don't know these
+# The version of the program on the server that brought these. All others are there from the start.
+NEEDS = {"service.start": 2, "service.stop": 2} | dict.fromkeys(
+    ("app.share", "app.unshare", "apps.verify", "system.check", "system.update"), 4)
 # Windows servers have no patfixit.sh. The same list as in agent/act.ps1.
 WINDOWS = ("container.start", "container.stop", "container.restart", "service.start", "service.stop",
            "service.restart", "host.reboot", "host.poweroff")
 ENDED = ("succeeded", "failed", "unknown")
 # Good for many servers at once. Restarting or switching off all of them by mistake would be too easy.
-SEVERAL = ("apps.check", "apps.backup", "host.diagnose", "apps.update", "host.cleanup")
-IN_TURN = ("apps.update", "host.cleanup")  # one server after the other, and stop when one fails
+SEVERAL = ("apps.check", "apps.backup", "apps.verify", "host.diagnose", "system.check", "apps.update", "system.update",
+           "host.cleanup")
+IN_TURN = ("apps.update", "system.update", "host.cleanup")  # one server after the other, and stop when one fails
 
 
 class NewOperation(BaseModel):
@@ -96,6 +112,10 @@ class NewOperation(BaseModel):
 class Several(BaseModel):
     action: str = Field(max_length=40)
     host_ids: list[int] = Field(min_length=1, max_length=200)
+
+
+class Install(BaseModel):
+    apps: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")]] = Field(min_length=1, max_length=50)
 
 
 class Follow(BaseModel):
@@ -158,10 +178,10 @@ def ask_once(t: Target, seconds: float = 45, **body: Any) -> dict[str, Any]:
 
 
 # ----------------------------------------------------------------- Following one
-def change(op_id: str, append: str = "", **values: Any) -> None:
+def change(op_id: str, append: str = "", only: str = "", **values: Any) -> None:
     with Session(get_engine()) as db:
         op = db.get(Operation, op_id, with_for_update=True)
-        if op is None or op.status in ENDED:
+        if op is None or op.status in ENDED or (only and op.status != only):
             return
         for k, v in values.items():
             setattr(op, k, v)
@@ -223,6 +243,8 @@ async def run(op_id: str) -> None:
                 if not sent:
                     # Written down first: from here on nobody can be sure that nothing happened.
                     await run_in_threadpool(change, op_id, status="running")
+                    if await run_in_threadpool(load, op_id) is None:  # cancelled in the same moment
+                        return
                     sent = True
                     await request(connection, do="start", op=op_id, action=op.action, target=op.target)
                 try:
@@ -279,7 +301,12 @@ def open_operations() -> list[str]:
     with Session(get_engine()) as db:
         for op in db.scalars(select(Operation).where(Operation.status.in_(("queued", "running")))
                              .order_by(Operation.batch, Operation.place)):
-            if op.status == "queued" and op.batch and op.action in IN_TURN:
+            if op.status == "queued" and op.batch and op.action == "app.deploy":
+                # Several apps on one server: one after the other. One that fails doesn't stop the rest.
+                if db.scalar(select(Operation.id).where(Operation.batch == op.batch, Operation.place < op.place,
+                                                        Operation.status.in_(("queued", "running"))).limit(1)):
+                    continue
+            elif op.status == "queued" and op.batch and op.action in IN_TURN:
                 earlier = set(db.scalars(select(Operation.status).where(Operation.batch == op.batch,
                                                                        Operation.place < op.place)))
                 if earlier & {"failed", "unknown"}:
@@ -357,8 +384,8 @@ def suits(h: Host, action: str) -> None:
         raise problem(409, "not_on_windows", "This works on Linux servers only, not on Windows.")
 
 
-def newest(h: Host) -> None:
-    if agent_of(h) < 2:  # the version that brought services and the command line
+def newest(h: Host, version: int = 2) -> None:  # 2 brought services and the command line
+    if agent_of(h) < version:
         raise problem(409, "old_program", f"Fleet's program on {h.name} is older and doesn't know this. Connect the "
                       "server again with \"Add server\".")
 
@@ -375,7 +402,7 @@ def show(op: Operation, output: bool = False) -> dict[str, Any]:
 def actions(c: Reader) -> list[dict[str, Any]]:
     """What this caller may do."""
     return [{"action": k, "label": a.label, "target": a.target, "code": a.code, "effect": a.effect,
-             "windows": k in WINDOWS}
+             "windows": k in WINDOWS, "since": NEEDS.get(k, 1)}
             for k, a in ACTIONS.items() if ROLES.index(c.role) >= ROLES.index(a.role) and not (c.token and a.code)]
 
 
@@ -395,10 +422,10 @@ def allowed(name: str, target: str, c: Caller) -> Action:
 
 
 def create(db: Session, h: Host, c: Caller, ip: str, action: str, target: str = "", batch: str = "",
-           place: int = 0) -> Operation:
+           place: int = 0, check: bool = True) -> Operation:
     db.execute(text("SELECT pg_advisory_xact_lock(7777005, :h)"), {"h": h.id})
     busy = db.scalar(select(Operation).where(Operation.host_id == h.id, Operation.status.in_(("queued", "running"))))
-    if busy:
+    if busy and check:
         raise problem(409, "busy", "Another action is still running on this server.")
     op = Operation(id=uuid.uuid4().hex, host_id=h.id, host_name=h.name, action=action, target=target,
                    created_by=c.name, created_at=now(), status="queued", note="", output="", offset=0,
@@ -414,8 +441,7 @@ def start(host_id: int, body: NewOperation, c: Reader, request: Request, db: Db)
     h = controlled(db, host_id, c)
     suits(h, body.action)
     allowed(body.action, body.target, c)
-    if body.action in NEWER:
-        newest(h)
+    newest(h, NEEDS.get(body.action, 1))
     db.execute(delete(Operation).where(Operation.created_at < now() - timedelta(days=KEEP_DAYS)))
     op = create(db, h, c, client_ip(request), body.action, body.target)
     db.commit()
@@ -435,6 +461,7 @@ def start_on_several(body: Several, c: Reader, request: Request, db: Db) -> list
         try:
             h = controlled(db, host_id, c)
             suits(h, body.action)
+            newest(h, NEEDS.get(body.action, 1))
             answers.append(show(create(db, h, c, client_ip(request), body.action, batch=batch, place=place)))
         except HTTPException as e:
             detail: Any = e.detail
@@ -442,6 +469,36 @@ def start_on_several(body: Several, c: Reader, request: Request, db: Db) -> list
     db.commit()
     bell.ring()
     return answers
+
+
+@router.post("/hosts/{host_id}/install", status_code=202)
+def install(host_id: int, body: Install, c: Reader, request: Request, db: Db) -> list[dict[str, Any]]:
+    """Several apps, one after the other. The server itself checks again that each one is in the catalog."""
+    h = controlled(db, host_id, c)
+    suits(h, "app.deploy")
+    allowed("app.deploy", body.apps[0], c)
+    first, batch = True, uuid.uuid4().hex
+    ops = []
+    for place, name in enumerate(dict.fromkeys(body.apps)):
+        ops.append(create(db, h, c, client_ip(request), "app.deploy", name, batch, place, check=first))
+        first = False
+    db.commit()
+    bell.ring()
+    return [show(o) for o in ops]
+
+
+@router.delete("/operations/{op_id}", status_code=204)
+def cancel(op_id: str, c: Reader, db: Db) -> None:
+    """Only what has not begun. An installation that was broken off in the middle would leave half an app."""
+    op = db.scalar(select(Operation).where(Operation.id == op_id, own(c, Operation.host_id)).with_for_update())
+    if op is None:
+        raise problem(404, "not_found", "This action doesn't exist.")
+    if ROLES.index(c.role) < ROLES.index(ACTIONS[op.action].role if op.action in ACTIONS else "admin"):
+        raise problem(403, "not_allowed", "Your role can't cancel this.")
+    if op.status != "queued" or not op.batch:
+        raise problem(409, "too_late", "This has begun already.")
+    db.rollback()
+    change(op_id, only="queued", status="failed", note=f"Cancelled by {c.name}")
 
 
 @router.get("/operations")
@@ -474,7 +531,8 @@ def apps(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
         raise problem(502, "server_says", "The server's answer makes no sense.") from None
     for a in found.apps:
         a.category, a.description = clean(a.category), clean(a.description)
-    return {"engine": clean(found.engine), "apps": [a.model_dump() for a in found.apps]}
+    return {"engine": clean(found.engine), "apps": [
+        a.model_dump() | {"hint": HINTS.get(a.name, ""), "database": a.name in DATABASES} for a in found.apps]}
 
 
 @router.get("/hosts/{host_id}/containers/{name}/logs")

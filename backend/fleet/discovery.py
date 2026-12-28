@@ -62,7 +62,7 @@ Found = dict[tuple[str, str], dict[str, Any]]
 class Policy(BaseModel):
     enabled: bool = True
     minutes: Annotated[int, Field(ge=1, le=1440)] = 5
-    onboarding: Literal["ask", "auto"] = "ask"  # auto: check known apps without asking. Never anything with a password
+    onboarding: Literal["ask", "auto"] = "auto"  # auto: check known apps without asking. Never anything with a password
     notify: bool = True
     exclude: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default=[], max_length=200)
 

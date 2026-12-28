@@ -10,6 +10,17 @@ type Place = Pick<HostDetails, "id" | "name" | "address">;
 interface Control { newest: boolean; can: (action: string) => Action | undefined; ask: (action: string, target?: string) => void; busy: boolean }
 const Context = createContext<Control>({ newest: false, can: () => undefined, ask: () => undefined, busy: false });
 
+/** All actions for a whole server. A new one has to be put in a group here, or nobody sees it. */
+export const GROUPS: [string, string[]][] = [
+  ["Look", ["host.diagnose", "apps.check", "system.check"]],
+  ["Apps", ["apps.update", "apps.backup", "apps.verify"]],
+  ["System", ["system.update", "host.cleanup"]],
+  ["Power", ["host.reboot", "host.poweroff"]],
+];
+
+/** Installed, but its port is open on the server itself only. */
+export const closed = (ports: string) => /127\.0\.0\.1:\d+->/.test(ports) && !/(0\.0\.0\.0|\[::\]):\d+->\d+\/tcp/.test(ports.split(", ").filter((p) => !/:(80|443)->/.test(p)).join(", "));
+
 export function ControlArea({ host, children }: { host: HostDetails; children: ReactNode }) {
   const { data: actions } = useLoad<Action[]>("/actions");
   const recent = useLoad<Operation[]>(`/operations?host_id=${host.id}`, 3);
@@ -22,7 +33,9 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
   const busy = going || !!running;
   // An action that someone else started shows up here as well.
   useEffect(() => { if (running) setShown((s) => s ?? running.id); }, [running]);
-  const fits = (a: Action) => host.platform !== "windows" || a.windows;
+  const agent = host.agent ?? 1;
+  const suits = (a: Action) => host.platform !== "windows" || a.windows;
+  const fits = (a: Action) => suits(a) && a.since <= agent;
   const can = (name: string) => (usable ? actions?.find((a) => a.action === name && fits(a)) : undefined);
   const general = usable ? actions?.filter((a) => !a.target && fits(a)) ?? [] : [];
   const reload = recent.reload;
@@ -34,10 +47,17 @@ export function ControlArea({ host, children }: { host: HostDetails; children: R
       if (action) setAsked({ action, target });
     } }}>
       {general.length > 0 && (
-        <section className="control" aria-label="Control">
-          {general.map((a) => <button key={a.action} className={a.action === "host.poweroff" ? "danger" : ""} disabled={busy}
-            onClick={() => setAsked({ action: a, target: "" })}>{a.label}</button>)}
-        </section>
+        <div className="groups" aria-label="Control">
+          {GROUPS.map(([title, names]) => {
+            const some = names.map((n) => general.find((a) => a.action === n)).filter((a): a is Action => !!a);
+            return some.length > 0 && (
+              <section key={title} className="control" aria-label={title}><h3>{title}</h3>
+                {some.map((a) => <button key={a.action} title={a.effect} className={a.action === "host.poweroff" ? "danger" : ""} disabled={busy}
+                  onClick={() => setAsked({ action: a, target: "" })}>{a.label}</button>)}
+              </section>
+            );
+          })}
+        </div>
       )}
       {!host.control && host.status === "active" && (
         <Notice kind="warn">Fleet can only look at this server. To control it, use "Add server" again and choose "Look and control".</Notice>
@@ -293,9 +313,11 @@ function AppsList({ host, can, ask, busy }: { host: HostDetails } & Omit<Control
           const open = a.port && c?.state === "running" && c.ports.includes(`0.0.0.0:${a.port}->`);
           return (
             <li key={a.name}>
-              <div className="grow"><strong>{a.name}</strong><small>{a.description}{c && `, ${c.health || c.state}`}</small></div>
+              <div className="grow"><strong>{a.name}</strong><small>{a.description}{c && `, ${c.health || c.state}`}</small>
+                {c && closed(c.ports) && <small>{a.database ? "Only this server can reach it, for safety." : "Only this server can open it, until you open it to the network."}</small>}
+                {a.hint && <small className="hint">{a.hint}</small>}</div>
               {open && <a className="button" href={`http://${host.address}:${a.port}`} target="_blank" rel="noreferrer">Open</a>}
-              {["app.update", "app.remove"].map((n) => can(n) && <button key={n} disabled={busy} aria-label={`${can(n)!.label} ${a.name}`}
+              {[...(c && !a.database ? [closed(c.ports) ? "app.share" : ""] : []), "app.update", "app.remove"].map((n) => can(n) && <button key={n} disabled={busy} aria-label={`${can(n)!.label} ${a.name}`}
                 onClick={() => ask(n, a.name)}>{can(n)!.label}</button>)}
             </li>
           );
