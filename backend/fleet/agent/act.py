@@ -434,7 +434,7 @@ def container_report(target, lines):
     mine = [line for line in said["journal"].splitlines() if id_[:12] in line or target in line]
     health = state.get("Health") or {}
     return {
-        "state": state.get("Status", ""), "error": state.get("Error", ""), "exit_code": state.get("ExitCode", 0),
+        "state": state.get("Status", ""), "fault": state.get("Error", ""), "exit_code": state.get("ExitCode", 0),
         "oom": bool(state.get("OOMKilled")), "started_at": state.get("StartedAt", ""),
         "finished_at": state.get("FinishedAt", ""), "created_at": created, "image": image, "restarts": restarts,
         "policy": policy, "memory_limit": memory, "health": health.get("Status", ""),

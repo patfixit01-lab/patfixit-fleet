@@ -153,7 +153,7 @@ async def request(connection: Any, seconds: float = 45, **body: Any) -> dict[str
     if not isinstance(answer, dict):
         raise Trouble("The server's answer makes no sense. Connect it again to update its program.")
     if "error" in answer:
-        raise Refusal(clean(str(answer["error"])))
+        raise Refusal(clean(str(answer["error"])) or "The server refused, without saying why.")
     if answer.get("v") != 1:
         raise Trouble("The server has another version of Fleet's program. Connect it again.")
     return answer
@@ -555,7 +555,7 @@ class Check(BaseModel):
 
 class Report(BaseModel):
     state: str = Field(max_length=40)
-    error: str = Field(max_length=2000)
+    fault: str = Field(max_length=2000)  # not "error": with that word a server refuses
     exit_code: int
     oom: bool
     started_at: str = Field(max_length=64)

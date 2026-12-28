@@ -58,6 +58,21 @@ def test_everything_about_one_container(report):
     assert "hello" in r.logs and "to stderr" in r.logs and "exit code 137" in r.events and "nginx" in r.processes
 
 
+def test_the_report_is_not_taken_for_a_refusal(report, monkeypatch):
+    """All the way over SSH, because "error" is the word with which a server says no."""
+    async def answer(process):
+        await process.stdin.read()
+        process.stdout.write(json.dumps(report).encode())
+        process.exit(0)
+
+    async def go():
+        client = asyncssh.generate_private_key("ssh-ed25519")
+        server = await serve(answer, client)
+        t = target(server, client)
+        return await asyncio.to_thread(operations.ask_once, t, do="container", target="web", lines=5)
+    assert operations.Report.model_validate(asyncio.run(go())).state == "running"
+
+
 @pytest.mark.parametrize("body", [{"target": "../x", "lines": 5}, {"target": "web", "lines": 0}, {"target": "web"},
                                   {"target": "web", "lines": True}, {"target": ["web"], "lines": 5}])
 def test_the_report_takes_nothing_else(act, body):  # noqa: F811

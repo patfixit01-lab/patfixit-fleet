@@ -18,7 +18,7 @@ const real = (iso: string) => (iso && !iso.startsWith("0001") ? iso : "");
 /** In one sentence, what the numbers mean. */
 function verdict(r: Report): [string, string] {
   if (r.oom) return ["bad", "It ran out of memory, and the system stopped it."];
-  if (r.error) return ["bad", `Docker says: ${r.error}`];
+  if (r.fault) return ["bad", `Docker says: ${r.fault}`];
   if (r.state === "restarting") return ["bad", `It keeps crashing: ${r.restarts} restarts. The last lines under Logs usually say why.`];
   if (r.state !== "running") return [r.exit_code ? "bad" : "warn", r.exit_code ? `It stopped with error ${r.exit_code}. The last lines under Logs usually say why.` : "It is stopped."];
   if (r.health === "unhealthy") return ["bad", `It runs, but its own check failed ${r.failing} times in a row. See Health.`];

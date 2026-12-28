@@ -13,7 +13,7 @@ export interface Overview {
 }
 export interface Problem { level: "critical" | "warning" | "info"; text: string; key: string; action?: string; target?: string }  // action: what can solve it
 export interface Report {
-  state: string; error: string; exit_code: number; oom: boolean; started_at: string; finished_at: string; created_at: string; image: string; restarts: number; policy: string;
+  state: string; fault: string; exit_code: number; oom: boolean; started_at: string; finished_at: string; created_at: string; image: string; restarts: number; policy: string;
   memory_limit: number; health: string; failing: number; checks: { at: string; exit: number; text: string }[]; ports: string[]; unit: string;
   scope: Record<string, string>; engine: Record<string, string>; journal: string; events: string; processes: string; logs: string;
 }
