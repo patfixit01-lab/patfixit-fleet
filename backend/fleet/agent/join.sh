@@ -20,6 +20,9 @@ work=""
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 find_engine_home() {  # sets OWNER and DATA_HOME: whose PatFixIt data the actions work on
+    local saved=()  # connected before: keep that folder, whoever runs this now. Another one would hold other data of the same apps
+    mapfile -t saved < <(python3 -c 'import json, sys; e = json.load(open(sys.argv[1])); print(e["user"], e["home"], sep="\n")' "$LIB/engine.json" 2>/dev/null)
+    if [[ ${#saved[@]} -eq 2 && -e ${saved[1]}/config/apps.map ]]; then OWNER=${saved[0]}; DATA_HOME=${saved[1]}; return 0; fi
     OWNER=${SUDO_USER:-root}; DATA_HOME=$(getent passwd "$OWNER" | cut -d: -f6)/patfixit
     [[ -e $DATA_HOME/config/apps.map ]] && return 0
     local f found=(); for f in /home/*/patfixit/config/apps.map /root/patfixit/config/apps.map; do [[ -e $f ]] && found+=("$f"); done

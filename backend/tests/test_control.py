@@ -2,6 +2,7 @@
 import asyncio
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import time
@@ -420,3 +421,30 @@ def test_join_command_and_script_with_control(admin, browser):
     for left in ("@ACT@", "@ENGINE_URL@", "@ENGINE_SHA@"):
         assert left not in script
     assert "host.poweroff" in script
+
+
+def engine_home(tmp_path, saved):
+    """Which folder join.sh takes when superz connects a server with PatFixIt data of superz and of root."""
+    text = (Path(operations.__file__).parent / "agent" / "join.sh").read_text()
+    function = text[text.index("find_engine_home() {") : text.index("\nmain() {")]
+    lib, homes = tmp_path / "lib", {n: tmp_path / n for n in ("superz", "root")}
+    lib.mkdir()
+    for home in homes.values():
+        (home / "patfixit/config").mkdir(parents=True)
+        (home / "patfixit/config/apps.map").touch()
+    if saved is not None:
+        (lib / "engine.json").write_text(saved)
+    stub = f'die() {{ echo "$*"; exit 1; }}; getent() {{ echo "$2:x:1:1::{tmp_path}/$2:/bin/sh"; }}\n'
+    r = subprocess.run(["bash", "-c", stub + function + '\nfind_engine_home && echo "$OWNER $DATA_HOME"'], text=True,
+                       capture_output=True, env={"PATH": os.environ["PATH"], "SUDO_USER": "superz", "LIB": str(lib)})
+    return r.stdout.strip().replace(str(tmp_path), "")
+
+
+def test_connecting_again_keeps_the_folder_of_patfixit(tmp_path):
+    saved = json.dumps({"user": "root", "home": f"{tmp_path}/root/patfixit"})
+    assert engine_home(tmp_path, saved) == "root /root/patfixit"
+
+
+@pytest.mark.parametrize("saved", [None, "broken", '{"user": "root", "home": "/nowhere/patfixit"}'])
+def test_first_connection_takes_the_folder_of_the_user(tmp_path, saved):
+    assert engine_home(tmp_path, saved) == "superz /superz/patfixit"
