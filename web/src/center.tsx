@@ -53,7 +53,7 @@ export function CommandCenter({ me, detail }: { me: Me; detail: string }) {
         </details>
       )}
       {asked && <Question {...asked} close={() => setAsked(undefined)} started={started} />}
-      {shown && <Live key={shown} id={shown} jump close={() => setShown(undefined)} ended={ended} />}
+      {shown && tab !== "manage" && <Live key={shown} id={shown} jump close={() => setShown(undefined)} ended={ended} />}
       {tab === "apps" && running.data && (running.data.length || hosts?.length
         ? <Everything rows={running.data} several={(hosts?.length ?? 0) > 1} can={can} ask={ask} /> : none)}
       {tab === "install" && hosts && <Install hosts={ready.filter((h) => h.platform !== "windows")} none={none} />}
