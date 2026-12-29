@@ -309,7 +309,7 @@ cd ../web && npm ci && npm run build
 
 The tests empty that database. `deploy/test-install.sh` tests the installer on a throwaway machine.
 
-Documents: [security and operations](docs/SECURITY-AND-OPERATIONS.md), [API](docs/API.md), [decisions](docs/DECISIONS.md), [what is tested](docs/DEVELOPMENT_STATUS.md), [review and next steps](docs/ENGINEERING-REVIEW.md), [roadmap](docs/IMPLEMENTATION_ROADMAP.md), [old plans](docs/archive/README.md).
+Documents: [security and operations](docs/SECURITY-AND-OPERATIONS.md), [API](docs/API.md), [decisions](docs/DECISIONS.md), [what is tested](docs/DEVELOPMENT_STATUS.md), [review and next steps](docs/ENGINEERING-REVIEW.md), [roadmap](docs/IMPLEMENTATION_ROADMAP.md), [regression checklist](docs/REGRESSION.md), [old plans](docs/archive/README.md).
 
 | Repository | Role |
 |---|---|
