@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: an action that can't be read
+
+### Fixed
+- **A running action was shown as failed** when the server could not read its progress once. Fleet now asks again. When it can never read it, the result is "not known" instead of "failed". Servers don't need to be connected again.
+
 ## Unreleased: a database user for the app
 
 ### Changed
