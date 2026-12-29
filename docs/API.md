@@ -48,3 +48,22 @@ api $FLEET/operations/ID                              # state and output
 - An action is accepted with `202` and an `id`. Ask for that `id` until `status` is `succeeded`, `failed` or `unknown`. `unknown` means the connection was lost: look at the server before you try again.
 - Errors look like `{"code": "busy", "message": "Another action is still running on this server."}`. Use `code` in programs.
 - `POST /operations` gives one entry for each server: the action, or `error` with the reason it was not started there.
+
+## Command tools
+
+Two scripts in `tools/`, Python only. Link them into a folder on your PATH, for example `~/.local/bin`.
+
+`fleet` uses a token. Put these two lines in `~/.config/patfixit/fleet.env` and run `chmod 600` on it:
+
+```
+FLEET_URL=https://192.0.2.10:7777
+FLEET_TOKEN=pfleet_...
+```
+
+Put Fleet's certificate beside it as `fleet-ca.crt`. Then: `fleet status`, `fleet problems`, `fleet apps`, `fleet logs NAME`,
+`fleet start NAME`, `fleet restart NAME`, `fleet backup`. `fleet install NAME` only says where to approve it.
+
+`healthcheck` needs no token and changes nothing. It reports containers, published ports, disk, memory, firewall
+the age of each app's newest backup, and whether Fleet installs from the same
+`patfixit.sh`. It exits with 1 when something is broken. Backup folders belong to root: run it with `sudo` to
+see them.
