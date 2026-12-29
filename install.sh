@@ -14,7 +14,7 @@ LOG=/var/log/patfixit-fleet.log
 LAST=$DIR/last-update  # which commit and backup belong together, for rollback
 KEEP=$DIR/previous  # settings and certificates from before an update, only while it runs
 YES=false; ADDRESS=""; NAME=""; ANY_OS=false; DELETE_DATA=false; RESTORE=""
-STOPPED=false; WAS_RUNNING=false; OLD_VERSION=""; CHECK=false; LAST_BACKUP=""; SOURCE_BACK=""
+STOPPED=false; WAS_RUNNING=false; OLD_VERSION=""; CHECK=false; MAIN=false; LAST_BACKUP=""; SOURCE_BACK=""
 
 
 say()  { printf '%s\n' "$*" || true; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
@@ -63,6 +63,12 @@ changed_files() { src_git status --porcelain --untracked-files=no; }
 source_commit() {  # empty when it is not known, or when files were changed by hand
     local changes; from_git && changes=$(changed_files 2>/dev/null) && [[ -z $changes ]] || return 0
     src_git rev-parse HEAD 2>/dev/null || true
+}
+release_tag() {  # the highest of the release tags on stdin, such as v0.6.0. Nothing when there is none
+    grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sort -V | tail -n 1 || true
+}
+release_of() {  # release_of COMMIT -> its release, when the folder knows one
+    if from_git && [[ -n $1 ]]; then src_git tag --points-at "$1" 2>/dev/null | release_tag || true; fi
 }
 need_clean_source() {
     from_git || die "$SRC was not made with git clone, so this can't be done here. See docs/UBUNTU-INSTALLATION.md"
@@ -381,32 +387,48 @@ cmd_install() {
 
 cmd_upgrade() {
     need_install; need_clean_source
-    local branch now target from new
+    local branch now tip target from base new release="" name
     branch=$(src_git symbolic-ref -q --short HEAD || true)
     [[ -z $branch || $branch == main ]] || die "$SRC is on the branch $branch. Updates come from main: git switch main"
-    run "Looking for a new version" src_git fetch origin +refs/heads/main:refs/remotes/origin/main
-    now=$(src_git rev-parse HEAD); target=$(src_git rev-parse origin/main)
-    src_git merge-base --is-ancestor "$now" "$target" || die "$SRC has commits that are not in origin/main, so nothing was changed. See them: git log origin/main..HEAD"
+    # --prune: a release that was withdrawn is gone here as well
+    run "Looking for a new version" src_git fetch --prune --no-tags origin +refs/heads/main:refs/remotes/origin/main '+refs/tags/v*:refs/tags/v*'
+    now=$(src_git rev-parse HEAD); tip=$(src_git rev-parse origin/main)
+    src_git merge-base --is-ancestor "$now" "$tip" || die "$SRC has commits that are not in origin/main, so nothing was changed. See them: git log origin/main..HEAD"
+    [[ $MAIN == true ]] || release=$(src_git tag --merged origin/main | release_tag)
+    if [[ -n $release ]]; then target=$(src_git rev-parse "refs/tags/$release^{commit}"); name="$release (${target:0:7})"
+    else
+        target=$tip; name=${tip:0:7}
+        [[ $MAIN == true ]] || say "There is no release yet, so this takes the newest version of main."
+    fi
     from=$(installed_commit)
     if [[ $from == "$target" ]]; then
         # After looking at an old version, the folder can still be there.
-        if [[ $CHECK == false && ( $now != "$target" || -z $branch ) ]]; then get_main; fi
-        say "Fleet is up to date (${target:0:7})."; return
+        if [[ $CHECK == false && ( $now != "$target" || ( -z $release && -z $branch ) ) ]]; then get_version; fi
+        say "Fleet is up to date ($name)."; return
     fi
-    if [[ -n $from ]] && src_git cat-file -e "$from^{commit}" 2>/dev/null; then
+    [[ -z $from ]] || src_git cat-file -e "$from^{commit}" 2>/dev/null || from=""
+    # Never back to something older by itself: its program may not understand the database of now.
+    base=${from:-$now}
+    if [[ $base != "$target" ]] && ! src_git merge-base --is-ancestor "$base" "$target"; then
+        say "${from:+Runs now: ${from:0:7}. }That is newer than the newest release, $name, so nothing was changed."
+        say "For the newest version of main: sudo ./install.sh upgrade --main"
+        return
+    fi
+    if [[ -n $from ]]; then
         new=$(src_git log --no-merges --format='  %h %s' "$from..$target")
-        say "Runs now: ${from:0:7}. New: ${target:0:7}"
+        say "Runs now: ${from:0:7}. New: $name"
         head -n 20 <<< "$new"
         [[ $(wc -l <<< "$new") -le 20 ]] || echo "  ... and more"
-    else say "Fleet doesn't know yet which commit runs here. The newest is ${target:0:7}."; fi
+    else say "Fleet doesn't know yet which commit runs here. The newest is $name."; fi
     say "Details: https://github.com/patfixit01-lab/patfixit-fleet/blob/main/CHANGELOG.md"
-    if [[ $CHECK == true ]]; then say "To install it: sudo ./install.sh upgrade"; return; fi
+    if [[ $CHECK == true ]]; then say "To install it: sudo ./install.sh upgrade$([[ $MAIN == false ]] || echo " --main")"; return; fi
     ask "Update now? It makes a backup first. Fleet is away for a moment, and goes back by itself if the update fails."
-    get_main
+    get_version
     # The new version brings its own installer, so that one goes on from here.
     exec bash "$SRC/install.sh" install --yes ${NAME:+--hostname "$NAME"}
 }
-get_main() {
+get_version() {  # the folder gets the release, or the newest version of main
+    if [[ -n $release ]]; then run "Getting release $release" src_git checkout -q --detach "$target"; return; fi
     run "Getting the new version" src_git switch main
     run "Bringing the folder up to date" src_git merge --ff-only origin/main
 }
@@ -435,10 +457,10 @@ cmd_rollback() {
 
 cmd_status() {
     need_install
-    local commit here; commit=$(installed_commit); here=$(source_commit)
+    local commit here release; commit=$(installed_commit); here=$(source_commit); release=$(release_of "$commit")
     compose ps --format 'table {{.Service}}\t{{.Status}}'
-    say "Version:     $(sed -n 's/^FLEET_VERSION=//p' "$ENV_FILE") ($([[ -n $commit ]] && echo "${commit:0:7}" || echo "commit not known"))"
-    [[ -z $commit || -z $here || $commit == "$here" ]] || say "             This folder has another version (${here:0:7}). To update: sudo ./install.sh upgrade"
+    say "Version:     $(sed -n 's/^FLEET_VERSION=//p' "$ENV_FILE") ($([[ -n $commit ]] && echo "${commit:0:7}" || echo "commit not known")${release:+, release $release})"
+    [[ -z $commit || -z $here || $commit == "$here" ]] || say "             This folder has another version (${here:0:7}). To install it: sudo ./install.sh install"
     say "Address:     https://$ADDRESS:$PORT"
     [[ -z $NAME ]] || say "Hostname:    $NAME, through your reverse proxy"
     say "Certificate: until $(openssl x509 -in "$SECRETS/tls.crt" -noout -enddate | cut -d= -f2)"
@@ -586,8 +608,9 @@ usage() { cat <<'TXT'
 PatFixIt Fleet
 
   sudo ./install.sh install              install, or update to the version in this folder
-  sudo ./install.sh upgrade              get the newest version and update to it
-  sudo ./install.sh upgrade --check      only look whether there is a newer version
+  sudo ./install.sh upgrade              get the newest release and update to it
+  sudo ./install.sh upgrade --check      only look whether there is a newer one
+  sudo ./install.sh upgrade --main       the newest version of main instead, which is not released yet
   sudo ./install.sh rollback             undo the last update, with the data from before it
   sudo ./install.sh status               is it running, certificate, last backup, audit log check
   sudo ./install.sh logs                 last messages of the server
@@ -616,6 +639,7 @@ main() {
             --yes) YES=true ;;
             --any-os) ANY_OS=true ;;
             --check) CHECK=true ;;
+            --main) MAIN=true ;;
             --delete-data) DELETE_DATA=true ;;
             --address) ADDRESS=${2:-}; [[ -n $ADDRESS ]] || { echo "--address needs an address" >&2; exit 2; }; shift ;;
             --hostname) NAME=${2:-}; NAME=${NAME,,}
@@ -627,7 +651,7 @@ main() {
         shift
     done
     case $cmd in ""|help) usage; exit 0 ;; install|update|upgrade|rollback|status|logs|setup-code|reset-user|backup|restore|schedule|backup-target|uninstall) ;; *) echo "Unknown command: $cmd" >&2; usage >&2; exit 2 ;; esac
-    [[ $CHECK == false || $cmd == upgrade || $cmd == update ]] || { echo "--check goes with upgrade" >&2; exit 2; }
+    [[ $CHECK$MAIN == falsefalse || $cmd == upgrade || $cmd == update ]] || { echo "--check and --main go with upgrade" >&2; exit 2; }
     [[ $EUID -eq 0 ]] || { echo "Run this with sudo." >&2; exit 1; }
     [[ $DIR == /* && $DIR != / && $DIR != *[[:space:]]* ]] || { echo "FLEET_DIR must be a full path without spaces" >&2; exit 2; }
     touch "$LOG"; chmod 600 "$LOG"

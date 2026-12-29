@@ -58,9 +58,14 @@ cd ~/patfixit-fleet
 sudo ./install.sh upgrade
 ```
 
-`upgrade` gets the newest version of `main`, shows what is new, asks, and then does the same as `install`. `upgrade --check` only looks. `upgrade --yes` doesn't ask.
+`upgrade` gets the newest [release](RELEASES.md), shows what is new, asks, and then does the same as `install`. `upgrade --check` only looks. `upgrade --yes` doesn't ask.
 
-It works as the owner of the folder, not as root, so your files stay yours. It stops and changes nothing when you changed files there, when the folder is on another branch, or when it has commits of its own. If you looked at an old version with `git checkout`, it goes back to `main` by itself.
+- **No release yet:** it takes the newest version of `main`.
+- **Fleet runs a version of `main` that is newer than the newest release:** `upgrade` changes nothing, so you never go back by accident. The next release brings you onto releases again.
+- **`upgrade --main`** takes the newest version of `main`, also after a release. It has not been released yet.
+- `status` names the release that runs. Without a name there, the commit that runs is not a release.
+
+It works as the owner of the folder, not as root, so your files stay yours. It stops and changes nothing when you changed files there, when the folder is on another branch, or when it has commits of its own. If you looked at an old version with `git checkout`, it brings the folder to the version that it installs. With a release, the folder is at that release and not on a branch.
 
 **A version without `upgrade`** says "Unknown command". Update once by hand:
 
@@ -96,7 +101,7 @@ Then put your own choice in the first two lines. The names here are only example
 ```bash
 version=1a2b3c4
 backup=/opt/patfixit-fleet/backups/fleet-20260102-030405-0123456789abcdef.dump
-git checkout "$version" && git checkout main -- install.sh &&
+git checkout "$version" && git checkout origin/main -- install.sh &&
   sudo ./install.sh install --restore "$backup"
 ```
 
