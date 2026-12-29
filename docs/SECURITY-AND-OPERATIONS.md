@@ -101,7 +101,7 @@ On servers, "Clean up images" deletes images that no container uses, and keeps t
 
 - Someone with root on the server can read everything and rewrite the audit log.
 - A one-time code can be phished. Passkeys can't, but they need a host name and are not built yet.
-- Images follow a version tag (`postgres:17-alpine`), not a fixed digest. An update can bring a newer minor version.
+- Images are pinned by digest. Their security fixes arrive only with an update of Fleet, after the bot's proposal is merged.
 - Whoever takes over Fleet can read the state of all servers, and run the actions on every server with control. That includes installing apps, which run as root. Connect servers that only need watching as "Look only".
 - **Customers are kept apart by the program, not yet by the database.** Every query for a user goes through one function (`own` in `auth.py`), and a test fails for each new route that nobody checked. A mistake there would still show something, because a second lock in the database (row-level security) is not built yet.
 - Admins and API tokens see all customers. A user has the same role for all customers they see.

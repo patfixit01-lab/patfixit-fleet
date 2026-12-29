@@ -92,6 +92,17 @@ sudo ./install.sh install --yes | tee /tmp/again.txt
 (( $(sudo find $DIR/backups -name '*.dump' | wc -l) == backups + 1 )) || fail "no backup before the update"
 grep -q "Setup code" /tmp/again.txt && fail "a setup code although there is an admin"
 
+step "An installation from before the images were pinned gets the pinned database image, and keeps its data"
+dbimage() { sudo docker inspect -f '{{.Config.Image}}' patfixit-fleet-db-1; }
+cp deploy/docker-compose.yml /tmp/compose.yml
+sed -i 's/\(image: postgres:17-alpine\)@sha256:[0-9a-f]*/\1/' deploy/docker-compose.yml
+sudo ./install.sh install --yes > /dev/null
+[[ $(dbimage) == postgres:17-alpine ]] || fail "the test did not start from the old image"
+cp /tmp/compose.yml deploy/docker-compose.yml
+sudo ./install.sh install --yes > /dev/null
+[[ $(dbimage) == *@sha256:* ]] || fail "the database does not run the pinned image"
+[[ $(sql "SELECT count(*) FROM users") == "$before" && $(sums) == "$old" ]] || fail "accounts or keys changed"
+
 step "A hostname for a reverse proxy: updates keep it, none removes it"
 answer() { curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --cacert /tmp/ca.crt -H "Host: $1" "$url/readyz"; }
 [[ $(answer fleet.example.com) == 421 ]] || fail "answers to a name nobody chose"
@@ -227,6 +238,18 @@ sudo /tmp/fleet/install.sh rollback --yes
 curl -fsS --max-time 10 --cacert /tmp/ca.crt "$url/readyz"; echo
 sudo /tmp/fleet/install.sh upgrade --yes > /dev/null
 [[ $(runs) == "$second" ]] || fail "no upgrade after a rollback"
+
+step "A release: upgrade installs it and not what came after it, and rollback goes back"
+echo "# released" >> /tmp/fleet/backend/fleet/__init__.py; up commit -qam third; third=$(up rev-parse HEAD)
+echo "# not released" >> /tmp/fleet/backend/fleet/__init__.py; up commit -qam fourth
+up tag v9.9.9 "$third"; up push -q origin main v9.9.9
+sudo /tmp/fleet/install.sh upgrade --yes > /dev/null
+[[ $(runs) == "$third" && $(up rev-parse HEAD) == "$third" ]] || fail "the release was not installed"
+[[ $(sudo /tmp/fleet/install.sh status) == *"release v9.9.9"* ]] || fail "status doesn't show the release"
+sudo /tmp/fleet/install.sh rollback --yes > /dev/null
+[[ $(runs) == "$second" ]] || fail "no rollback from a release"
+sudo /tmp/fleet/install.sh upgrade --yes > /dev/null
+[[ $(runs) == "$third" ]] || fail "no upgrade to the release after a rollback"
 
 step "A backup each night, tested, with a copy on another machine"
 me=$(id -un); mkdir -p ~/.ssh; chmod 700 ~/.ssh
