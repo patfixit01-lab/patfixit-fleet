@@ -5,8 +5,6 @@
 ### Added
 - **The overview warns 60 days before Fleet's certificate ends,** and Telegram or ntfy say it once. Renew it with `sudo ./install.sh install` on Fleet's server.
 
-## Unreleased: "OK again" is not lost
-
 ## 0.6.0
 
 **After updating from 0.5, run "Add server" again on each server** to get the new actions, details and commands. Everything from before works until then. [How](README.md#already-connected-with-an-older-version)
