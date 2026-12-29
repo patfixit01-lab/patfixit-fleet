@@ -285,6 +285,9 @@ async def run(op_id: str) -> None:
                     f = Follow.model_validate(await request(connection, do="follow", op=op_id, offset=offset))
                 except ValidationError as e:
                     raise Trouble("The server's answer makes no sense.") from e
+                except Refusal as e:
+                    # It was asked to start already, so this says nothing about how the action went.
+                    raise Trouble(str(e)) from e
                 if f.state == "missing":
                     # The connection was lost before the request arrived. The number makes a second try safe.
                     await request(connection, do="start", op=op_id, action=op.action, target=op.target)

@@ -305,6 +305,9 @@ class Gate:
             self.drop.discard(f"{do} before")
             return process.channel.get_connection().abort()
         answer = await asyncio.to_thread(self.act, raw)
+        if do == "follow" and f"{do} unreadable" in self.drop:  # what act.py says when reading a file fails
+            self.drop.discard(f"{do} unreadable")
+            answer = {"error": "This did not work on the server (OSError).", "v": 1}
         if f"{do} after" in self.drop:
             self.drop.discard(f"{do} after")
             return process.channel.get_connection().abort()
@@ -354,11 +357,26 @@ def test_what_the_server_refuses(play):
     assert op["status"] == "failed" and "no container" in op["note"]
 
 
-@pytest.mark.parametrize("drop", ["start before", "start after", "follow before", "follow after"])
+@pytest.mark.parametrize("drop", ["start before", "start after", "follow before", "follow after", "follow unreadable"])
 def test_lost_connection_never_runs_it_twice(play, act, drop):
     op, gate = play("app.deploy", "ntfy", drop=[drop])
     assert op["status"] == "succeeded" and op["output"].count("app=ntfy") == 1
     assert len([d for d in (act.path / "ops").iterdir() if d.is_dir()]) == 1
+
+
+def test_a_result_that_can_never_be_read_is_not_known(play, monkeypatch):
+    """The action was started. That Fleet can't read how it went doesn't mean that it failed."""
+    monkeypatch.setattr(operations, "GIVE_UP", timedelta(seconds=1))
+    real = operations.request
+
+    async def never_readable(connection, seconds=45, **body):
+        if body["do"] == "follow":
+            raise operations.Refusal("This did not work on the server (OSError).")
+        return await real(connection, seconds, **body)
+
+    monkeypatch.setattr(operations, "request", never_readable)
+    op, gate = play("container.restart", "web")
+    assert op["status"] == "unknown" and gate.starts == 1
 
 
 def test_dead_server_and_changed_key(play, admin, db):
