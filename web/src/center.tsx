@@ -1,7 +1,7 @@
 /** The command center: one tab for each kind of work. A question and the running action stay above all tabs. */
 import { useCallback, useEffect, useState } from "react";
-import { type Action, api, type AppList, type Host, type Me, type Operation, type Running } from "./api";
-import { Live, Question, Status } from "./control";
+import { type Action, type Answered, api, type AppList, type Host, type Me, type Operation, type Running } from "./api";
+import { Live, Notes, Question, Status } from "./control";
 import { AppPage, FixPage } from "./details";
 import { DiscoveryPanel } from "./discovery";
 import { useFreshCode } from "./fresh";
@@ -86,52 +86,96 @@ function Manage({ hosts, chosen, me }: { hosts: Host[]; chosen: number; me: Me }
 }
 
 function Install({ hosts, none }: { hosts: Host[]; none: React.ReactNode }) {
-  const [id, setId] = useState<number>();
-  const host = hosts.find((h) => h.id === id) ?? hosts[0];
-  if (!host) return none;
+  const [chosen, setChosen] = useState<number[]>();
+  const on = hosts.filter((h) => (chosen ?? [hosts[0]!.id]).includes(h.id));  // a server that comes back later is never chosen by itself
+  if (!hosts.length) return none;
   return (
     <>
-      {hosts.length > 1 && <label className="field short"><span>Install on</span>
-        <select value={host.id} onChange={(e) => setId(Number(e.target.value))}>{hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}</select></label>}
-      <Catalog key={host.id} host={host} />
+      {hosts.length > 1 && (
+        <fieldset className="chips"><legend>Install on</legend>
+          {hosts.map((h) => <label key={h.id}><input type="checkbox" checked={on.includes(h)}
+            onChange={(e) => setChosen(e.target.checked ? [...on.map((x) => x.id), h.id] : on.map((x) => x.id).filter((x) => x !== h.id))} />{h.name}</label>)}
+          <button type="button" className="link" onClick={() => setChosen(on.length === hosts.length ? [] : hosts.map((h) => h.id))}>{on.length === hosts.length ? "None" : "All"}</button>
+        </fieldset>
+      )}
+      {on.length ? <Catalog key={on.map((h) => h.id).join()} hosts={on} /> : <p>Choose a server first.</p>}
     </>
   );
 }
 
-function Catalog({ host }: { host: Host }) {
-  const { data, error, reload } = useLoad<AppList>(`/hosts/${host.id}/apps`);
-  const open = useLoad<Operation[]>(`/operations?host_id=${host.id}`, 4);
+type Offer = AppList["apps"][number] & { on: number[]; missing: number[] };  // the servers that have it, and those that don't
+
+/** The catalogs of all chosen servers as one. A server that doesn't answer is left out, and says so. */
+function useCatalogs(hosts: Host[]) {
+  const [apps, setApps] = useState<Offer[]>();
+  const [bad, setBad] = useState<string[]>([]);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let here = true;
+    void Promise.all(hosts.map(async (h) => {
+      try { return { h, list: (await api<AppList>("GET", `/hosts/${h.id}/apps`)).apps, error: "" }; }
+      catch (e) { return { h, list: [] as AppList["apps"], error: `${h.name}: ${message(e)}` }; }
+    })).then((all) => {
+      if (!here) return;
+      const found = new Map<string, Offer>();
+      for (const { h, list } of all) for (const a of list) {
+        const one = found.get(a.name) ?? { ...a, on: [], missing: [] };
+        (a.deployed ? one.on : one.missing).push(h.id);
+        found.set(a.name, one);
+      }
+      setApps([...found.values()]); setBad(all.map((x) => x.error).filter(Boolean));
+    });
+    return () => { here = false; };
+    // The parent gives this component a new key when other servers are chosen.
+  }, [round]);
+  return { apps, bad, reload: useCallback(() => setRound((n) => n + 1), []) };
+}
+
+function Catalog({ hosts }: { hosts: Host[] }) {
+  const { apps, bad, reload } = useCatalogs(hosts);
+  const open = useLoad<Operation[]>("/operations", 4);
   const [picked, setPicked] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [batch, setBatch] = useState("");
+  const [refused, setRefused] = useState<string[]>([]);
   const { field, guard } = useFreshCode();
   // Someone who leaves the page and comes back sees the installation that still runs.
-  const going = open.data?.find((o) => o.action === "app.deploy" && o.batch && (o.status === "queued" || o.status === "running"))?.batch ?? "";
+  const going = open.data?.find((o) => o.action === "app.deploy" && o.batch && hosts.some((h) => h.id === o.host_id) && (o.status === "queued" || o.status === "running"))?.batch ?? "";
   useEffect(() => { if (going) setBatch((b) => b || going); }, [going]);
-  const done = useCallback(() => void reload(true), [reload]);
-  const found = data?.apps.filter((a) => `${a.name} ${a.description} ${a.category}`.toLowerCase().includes(search.toLowerCase())) ?? [];
+  const found = apps?.filter((a) => `${a.name} ${a.description} ${a.category}`.toLowerCase().includes(search.toLowerCase())) ?? [];
   const groups = [...new Set(found.map((a) => a.category))];
+  const items = apps?.filter((a) => picked.includes(a.name)).flatMap((a) => a.missing.map((host_id) => ({ host_id, target: a.name }))) ?? [];
+  const where = hosts.length === 1 ? hosts[0]!.name : `${new Set(items.map((i) => i.host_id)).size} servers`;
   const go = () => guard(async () => {
-    const ops = await api<Operation[]>("POST", `/hosts/${host.id}/install`, { apps: picked });
-    setBatch(ops[0]!.batch); setPicked([]);
+    const answers = await api<Answered[]>("POST", "/operations/list", { action: "app.deploy", items });
+    setRefused(answers.flatMap((a) => ("error" in a ? [`${a.target} on ${hosts.find((h) => h.id === a.host_id)?.name}: ${a.error}`] : [])));
+    setBatch(answers.map((a) => ("batch" in a ? a.batch : "")).find(Boolean) ?? ""); setPicked([]);
   });
-  if (batch) return <Progress batch={batch} done={done} back={() => setBatch("")} />;
+  const notes = <Notice>{[...bad, ...refused].join(" ")}</Notice>;
+  if (batch) return <>{notes}<Progress batch={batch} done={reload} back={() => { setBatch(""); setRefused([]); }} /></>;
   return (
     <>
-      <Notice>{error}</Notice>
-      {!data && !error && <p className="dim">Asking PatFixIt on {host.name}</p>}
-      {data && (
-        <Form action={go} submit={picked.length ? `Install ${picked.length} ${picked.length === 1 ? "app" : "apps"} on ${host.name}` : "Choose apps first"} disabled={!picked.length}>
-          <input type="search" aria-label="Search the catalog" placeholder={`Search ${data.apps.length} apps`} value={search} onChange={(e) => setSearch(e.target.value)} />
+      {notes}
+      {!apps && <p className="dim">Asking PatFixIt on {hosts.map((h) => h.name).join(", ")}</p>}
+      {apps && apps.length > 0 && (
+        <Form action={go} submit={picked.length ? `Install ${picked.length} ${picked.length === 1 ? "app" : "apps"} on ${where}` : "Choose apps first"} disabled={!items.length || items.length > 200}>
+          <input type="search" aria-label="Search the catalog" placeholder={`Search ${apps.length} apps`} value={search} onChange={(e) => setSearch(e.target.value)} />
           {groups.map((g) => (
             <section key={g} aria-label={g}><h2>{g}</h2>
-              <ul className="catalog">{found.filter((a) => a.category === g).map((a) => (
-                <li key={a.name}><label className={a.deployed ? "in" : ""}>
-                  <input type="checkbox" disabled={a.deployed} checked={a.deployed || picked.includes(a.name)}
-                    onChange={(e) => setPicked((p) => (e.target.checked ? [...p, a.name] : p.filter((x) => x !== a.name)))} />
-                  <span><strong>{a.name}</strong><small>{a.description}</small>{a.deployed && <small><span className="state good">Installed</span> <a href={`#command/app/${host.id}/patfixit_${a.name}`}>Details</a></small>}</span></label></li>
-              ))}</ul></section>
+              <ul className="catalog">{found.filter((a) => a.category === g).map((a) => {
+                const all = a.missing.length === 0;
+                return (
+                  <li key={a.name}><label className={all ? "in" : ""}>
+                    <input type="checkbox" disabled={all} checked={all || picked.includes(a.name)}
+                      onChange={(e) => setPicked((p) => (e.target.checked ? [...p, a.name] : p.filter((x) => x !== a.name)))} />
+                    <span><strong>{a.name}</strong><small>{a.description}</small>
+                      {a.on.length > 0 && <small><span className="state good">{all ? "Installed" : `On ${a.on.map((id) => hosts.find((h) => h.id === id)?.name).join(", ")}`}</span>{" "}
+                        {hosts.length === 1 && <a href={`#command/app/${hosts[0]!.id}/patfixit_${a.name}`}>Details</a>}</small>}
+                      {a.notes && <small><Notes link={a.notes} name={a.name} /></small>}</span></label></li>
+                );
+              })}</ul></section>
           ))}
+          {items.length > 200 && <Notice>At most 200 installations at once. Choose fewer apps or servers.</Notice>}
           <div className="bottom">{field}</div>
         </Form>
       )}
@@ -143,22 +187,23 @@ function Progress({ batch, done, back }: { batch: string; done: () => void; back
   const { data, error, reload } = useLoad<Operation[]>(`/operations?batch=${batch}`, 2);
   const [bad, setBad] = useState("");
   const ops = [...(data ?? [])].reverse();
-  const now = ops.find((o) => o.status === "running") ?? ops.find((o) => o.status === "queued");
-  const over = data !== undefined && !now;
+  const now = ops.filter((o) => o.status === "running");  // one on each server
+  const over = data !== undefined && !ops.some((o) => o.status === "running" || o.status === "queued");
+  const several = new Set(ops.map((o) => o.host_id)).size > 1;
   useEffect(() => { if (over) done(); }, [over, done]);
   const cancel = async (id: string) => { try { await api("DELETE", `/operations/${id}`); setBad(""); } catch (e) { setBad(message(e)); } await reload(true); };
   return (
     <>
       <h2>{over ? `${ops.filter((o) => o.status === "succeeded").length} of ${ops.length} installed` : "Installing"}</h2>
       <Notice>{error || bad}</Notice>
-      {!over && <p>One after the other. You can leave this page, it goes on.</p>}
+      {!over && <p>One after the other{several && " on each server"}. You can leave this page, it goes on.</p>}
       <ul className="list">{ops.map((o) => (
-        <li key={o.id}><div className="grow"><strong>{o.target}</strong><small>{o.note !== "Done" && o.note}</small></div>
-          {o.status === "queued" && o.id !== now?.id ? <span className="state">Waits</span> : <Status op={o} />}
-          {o.status === "queued" && o.id !== now?.id && <button aria-label={`Don't install ${o.target}`} onClick={() => cancel(o.id)}>Cancel</button>}
+        <li key={o.id}><div className="grow"><strong>{o.target}{several && ` on ${o.host}`}</strong><small>{o.note !== "Done" && o.note}</small></div>
+          <Status op={o} />
+          {o.status === "queued" && <button aria-label={`Don't install ${o.target}${several ? ` on ${o.host}` : ""}`} onClick={() => cancel(o.id)}>Cancel</button>}
           {o.status !== "queued" && <a className="button" href={`#activity/${o.id}`}>Output</a>}</li>
       ))}</ul>
-      {now && <Live key={now.id} id={now.id} />}
+      {now.map((o) => <Live key={o.id} id={o.id} />)}
       {over && <div className="control"><a className="button primary" href="#command/apps">Open the apps</a><button onClick={back}>Install more</button></div>}
     </>
   );

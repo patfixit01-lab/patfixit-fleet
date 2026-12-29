@@ -25,7 +25,8 @@ WITH_SERVER = {"/hosts/{host_id}/history", "/hosts/{host_id}/containers/{name}/r
                "/hosts/{host_id}/install", "/hosts/{host_id}/containers/{name}/logs"}
 LISTS = {"/overview", "/hosts", "/running", "/operations", "/discovery", "/discovery/changes", "/inventory",
          "/integrations"}
-OTHERS = {"/operations/{op_id}", "/discovery/changes/reviewed", "/discovery/scan", "/actions", "/console"}
+OTHERS = {"/operations/{op_id}", "/operations/list", "/discovery/changes/reviewed", "/discovery/scan", "/actions",
+          "/console"}
 # About the login and the own account only, or before the login.
 NO_SERVERS = {"/state", "/setup", "/register", "/me", "/auth/login", "/auth/totp/enroll", "/auth/totp/verify",
               "/auth/fresh-code", "/auth/recovery", "/auth/logout", "/auth/sessions", "/auth/sessions/{session_id}",
@@ -119,6 +120,13 @@ def test_another_customers_server_does_not_exist(admin, otto, db):
     assert otto.call("GET", f"/operations/{theirs}").status_code == 404
     assert otto.call("DELETE", f"/operations/{theirs}").status_code == 404
     assert otto.call("GET", f"/operations/{own}").status_code == 200
+
+
+def test_a_list_of_apps_stays_with_the_own(otto):
+    body = {"action": "container.restart", "items": [{"host_id": n, "target": "web"} for n in (1, 2, 999)]}
+    own, theirs, nowhere = otto.call("POST", "/operations/list", body).json()
+    assert own["host_id"] == 1 and "id" in own
+    assert theirs["error"] == nowhere["error"] and SECRET not in str(theirs)
 
 
 def test_one_action_on_many_servers_stays_with_the_own(otto, db):

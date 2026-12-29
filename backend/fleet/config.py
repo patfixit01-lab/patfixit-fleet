@@ -30,7 +30,8 @@ def get_settings() -> Settings:
     url = os.environ.get("FLEET_DATABASE_URL")
     if not url:
         host, name = os.environ.get("FLEET_DB_HOST", "db"), os.environ.get("FLEET_DB_NAME", "fleet")
-        url = f"postgresql+psycopg://fleet:{_secret('FLEET_DB_PASSWORD')}@{host}/{name}"
+        user = os.environ.get("FLEET_DB_USER", "fleet")  # the app is fleet_app, the database update is the owner
+        url = f"postgresql+psycopg://{user}:{_secret('FLEET_DB_PASSWORD')}@{host}/{name}"
     hosts = tuple(h.strip().lower() for h in os.environ.get("FLEET_ALLOWED_HOSTS", "").split(",") if h.strip())
     if not hosts:
         raise RuntimeError("FLEET_ALLOWED_HOSTS is not set")

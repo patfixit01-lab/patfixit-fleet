@@ -7,7 +7,7 @@ What is built today.
 | Part | Can | Can't |
 |---|---|---|
 | Browser | Use the API with a session | See secrets, or run commands |
-| App container | Read its database and 4 secret files | Write to its own files, use Docker, become root |
+| App container | Read and write its data, read 4 secret files. It can only add to the audit log | Write to its own files, use Docker, become root |
 | Fleet's SSH key, look only | Start one program with two fixed words, from Fleet's address | Open a shell, forward ports, send parameters, change anything |
 | Fleet's SSH key, with control | Also run [the actions](#the-actions) as root | Send a command, an option or a path. Open a shell |
 | User `patfixit-fleet` on a server | Start those programs with `sudo` | Use `sudo` for anything else, or change its key file or the programs |
@@ -25,7 +25,7 @@ What is built today.
 - **Other websites:** strict cookie, CSRF token, origin check, and a content policy that allows scripts from Fleet only.
 - **Servers:** each has a key of its own, encrypted with the master key. The host key comes with the join code over a pinned connection, is approved by an admin, and is checked at each connection. A changed one blocks the server.
 - **Data from servers** is untrusted: limited in size and time, checked field by field, control characters removed, shown as plain text.
-- **Audit log:** a database trigger refuses changes, and each entry holds the hash of the one before it. `install.sh status` checks the chain.
+- **Audit log:** the app logs in to PostgreSQL as `fleet_app`, which may only read and add entries and can't change tables. A database trigger refuses changes as well, and each entry holds the hash of the one before it. `install.sh status` checks the chain.
 
 ## The actions
 
@@ -38,7 +38,7 @@ The server has this list itself (`/usr/local/lib/patfixit-fleet/act`) and checks
 | Install or remove an app, open an app to the network or close it again, install system updates, clean up images, restart or switch off the server | admin | Yes |
 
 - **Nothing runs twice.** Each action has a random number, and the server refuses to start a number again.
-- **One at a time** for each server. It goes on when the connection or Fleet is lost, and Fleet finds the result afterwards. Without an answer the result is "not known", never "done".
+- **One at a time** for each server. The next one waits, at most 6 hours, and can be cancelled. Restarting a server and switching it off never wait. It goes on when the connection or Fleet is lost, and Fleet finds the result afterwards. Without an answer the result is "not known", never "done".
 - **Several apps** can be installed in one go, one after the other. One that fails doesn't stop the rest, and those that wait can be cancelled.
 - **Open to the network:** some apps (Portainer, Termix, Dozzle, Nginx Proxy Manager's admin page and others) listen on their server only, because they can control it or have no password. An admin can open each one. Fleet then writes `docker-compose.override.yml` next to the app, which survives updates, and never touches such a file that you wrote yourself. Databases can't be opened.
 - **The details of a container** never include environment variables or the arguments of processes, because both can hold passwords. Logs can hold private things, so viewers don't see this page, and opening it is in the audit log.
@@ -52,6 +52,7 @@ The server has this list itself (`/usr/local/lib/patfixit-fleet/act`) and checks
 - **Output** can hold private things, so viewers don't see it. Fleet keeps it for 30 days. Who read container logs is in the audit log.
 - **API tokens** are stored as a hash, end after at most a year, and can never do what needs a code.
 - **Telegram and ntfy** get names of servers, customers and containers. Their tokens are encrypted with the master key.
+- **The ping** to your monitor carries no data of Fleet, only the address as you gave it. That address is encrypted with the master key, never shown again and never logged. It goes out only when the database answers. It doesn't prove that servers are still being read.
 
 ## The command line
 
@@ -101,7 +102,7 @@ On servers, "Clean up images" deletes images that no container uses, and keeps t
 
 - Someone with root on the server can read everything and rewrite the audit log.
 - A one-time code can be phished. Passkeys can't, but they need a host name and are not built yet.
-- Images follow a version tag (`postgres:17-alpine`), not a fixed digest. An update can bring a newer minor version.
+- Images are pinned by digest. Their security fixes arrive only with an update of Fleet, after the bot's proposal is merged.
 - Whoever takes over Fleet can read the state of all servers, and run the actions on every server with control. That includes installing apps, which run as root. Connect servers that only need watching as "Look only".
 - **Customers are kept apart by the program, not yet by the database.** Every query for a user goes through one function (`own` in `auth.py`), and a test fails for each new route that nobody checked. A mistake there would still show something, because a second lock in the database (row-level security) is not built yet.
 - Admins and API tokens see all customers. A user has the same role for all customers they see.

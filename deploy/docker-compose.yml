@@ -6,6 +6,26 @@ x-logging: &logging
   options: { max-size: 10m, max-file: "3" }
 
 services:
+  migrate: # brings the database up to this version and sets the rights of the app's user, then ends
+    image: patfixit-fleet:${FLEET_VERSION:?run install.sh}
+    pull_policy: never
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      FLEET_ALLOWED_HOSTS: ${FLEET_ADDRESS:?run install.sh}
+      FLEET_DB_PASSWORD_FILE: /run/secrets/db_password
+      FLEET_APP_DB_PASSWORD_FILE: /run/secrets/app_db_password
+      FLEET_MASTER_KEY_FILE: /run/secrets/master_key
+    secrets: [db_password, app_db_password, master_key]
+    networks: [back]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging: *logging
+
   app:
     image: patfixit-fleet:${FLEET_VERSION:?run install.sh}
     build:
@@ -14,13 +34,15 @@ services:
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     ports:
       - "${FLEET_ADDRESS:?run install.sh}:7777:7777"
     environment:
-      FLEET_ALLOWED_HOSTS: ${FLEET_ADDRESS}
-      FLEET_DB_PASSWORD_FILE: /run/secrets/db_password
+      FLEET_ALLOWED_HOSTS: ${FLEET_ADDRESS},${FLEET_HOSTNAME:-} # the address stays first: servers join with it
+      FLEET_DB_USER: fleet_app # can't change the tables or the audit log. The owner's password is not in here
+      FLEET_DB_PASSWORD_FILE: /run/secrets/app_db_password
       FLEET_MASTER_KEY_FILE: /run/secrets/master_key
-    secrets: [db_password, master_key, tls_cert, tls_key]
+    secrets: [app_db_password, master_key, tls_cert, tls_key]
     networks: [front, back]
     read_only: true
     tmpfs: [/tmp]
@@ -31,7 +53,7 @@ services:
     logging: *logging
 
   db:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     environment:
       POSTGRES_USER: fleet
@@ -59,6 +81,7 @@ volumes:
 
 secrets:
   db_password: { file: "${FLEET_DIR:?run install.sh}/secrets/db_password" }
+  app_db_password: { file: "${FLEET_DIR}/secrets/app_db_password" }
   master_key: { file: "${FLEET_DIR}/secrets/master_key" }
   tls_cert: { file: "${FLEET_DIR}/secrets/tls.crt" }
   tls_key: { file: "${FLEET_DIR}/secrets/tls.key" }

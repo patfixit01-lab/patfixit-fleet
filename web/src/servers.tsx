@@ -70,6 +70,7 @@ function List({ admin }: { admin: boolean }) {
       <div className="row head"><h1>Servers</h1>{admin && <a className="button primary" href="#servers/add">Add server</a>}</div>
       <Notice>{error}</Notice>
       <WaitingHosts hosts={data?.filter((h) => h.status === "waiting") ?? []} reload={reload} />
+      {admin && <UpdatePrograms hosts={connected.filter((h) => h.problems.some((p) => p.action === "agent.update"))} />}
       {connected.length > 3 && <input type="search" aria-label="Search servers" placeholder="Name, customer or address" value={search}
         onChange={(e) => setSearch(e.target.value)} />}
       {groups.map(([customer, hosts]) => (
@@ -80,6 +81,28 @@ function List({ admin }: { admin: boolean }) {
       ))}
       {data && !connected.length && <p>No server is connected yet.</p>}
       {connected.length > 0 && !found.length && <p>Nothing found.</p>}
+    </>
+  );
+}
+
+function UpdatePrograms({ hosts }: { hosts: Host[] }) {
+  const [told, setTold] = useState<{ kind: "warn" | "bad"; text: string }>();
+  const update = async () => {
+    setTold(undefined);
+    try {
+      const answers = await adminApi<{ error?: string }[]>("POST", "/operations", { action: "agent.update", host_ids: hosts.map((h) => h.id) });
+      const refused = answers.filter((a) => a.error);
+      if (refused.length) setTold({ kind: "warn", text: `Not started on ${refused.length}: ${refused[0]!.error}` });
+      else location.hash = "#activity";
+    } catch (e) { setTold({ kind: "bad", text: message(e) }); }
+  };
+  if (!hosts.length) return null;
+  return (
+    <>
+      <Notice kind={told?.kind}>{told?.text}</Notice>
+      <p>Fleet's program is older on {hosts.length === 1 ? hosts[0]!.name : `${hosts.length} servers`}.{" "}
+        <button onClick={update}>Update it</button></p>
+      <p><small>One server after the other. Each checks your signature first, and a failure stops the rest.</small></p>
     </>
   );
 }
@@ -121,9 +144,11 @@ function AddServer() {
   const [bad, setBad] = useState("");
   const [control, setControl] = useState(true);
   const [windows, setWindows] = useState(false);
+  const [customer, setCustomer] = useState("");
+  const customers = useLoad<Customer[]>("/customers");
   const { data, reload } = useLoad<Host[]>("/hosts", 3);
   const [known, setKnown] = useState<number[]>();
-  const make = async () => { try { setJoin(await adminApi("POST", "/hosts/join-code", { control, platform: windows ? "windows" : "linux" })); setBad(""); } catch (e) { setBad(message(e)); } };
+  const make = async () => { try { setJoin(await adminApi("POST", "/hosts/join-code", { control, platform: windows ? "windows" : "linux", customer })); setBad(""); } catch (e) { setBad(message(e)); } };
   const cancel = async () => { try { await api("DELETE", "/hosts/join-code"); setJoin(undefined); setBad(""); } catch (e) { setBad(message(e)); } };
   useEffect(() => { if (data && !known) setKnown(data.filter((h) => h.status !== "waiting").map((h) => h.id)); }, [data, known]);
   const waiting = data?.filter((h) => h.status === "waiting") ?? [];
@@ -150,6 +175,11 @@ function AddServer() {
             <label className="check"><input type="radio" name="control" checked={!control} onChange={() => setControl(false)} />
               <span><strong>Look only</strong><small>Load, memory, disk, services and containers. It can't change anything.</small></span></label>
           </fieldset>
+          <Field label="Customer (optional)" value={customer} onChange={(e) => setCustomer(e.target.value)} maxLength={60} list="join-customers"
+            hint="Whose server it is. Two customers can each have a server at the same address." />
+          <datalist id="join-customers">{customers.data?.map((c) => <option key={c.id} value={c.name} />)}</datalist>
+          <p><small>Fleet can reach a server only when its address leads to that server from Fleet. Two identical private networks
+            need their own addresses, for example with a VPN such as Tailscale on each server.</small></p>
           <p>It has to be on the same network or VPN as Fleet.{windows && " If Windows' own SSH server is off, the command switches it on and lets only Fleet in."}</p>
           <button className="primary" onClick={make}>Make a join code</button>
         </>

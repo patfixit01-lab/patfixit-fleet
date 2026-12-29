@@ -11,23 +11,27 @@ if not URL:
     pytest.exit("Set FLEET_TEST_DATABASE_URL to an empty test database.", 2)
 key = Path(os.environ.get("TMPDIR", "/tmp")) / "fleet-test.key"
 key.write_text(base64.b64encode(os.urandom(32)).decode())
-os.environ |= {"FLEET_DATABASE_URL": URL, "FLEET_MASTER_KEY_FILE": str(key), "FLEET_ALLOWED_HOSTS": "192.0.2.10",
+app_password = key.with_name("fleet-test-app.password")
+app_password.write_text("test-only-" + key.read_text()[:16])
+os.environ |= {"FLEET_APP_DB_PASSWORD_FILE": str(app_password),
+               "FLEET_DATABASE_URL": URL, "FLEET_MASTER_KEY_FILE": str(key),
+               "FLEET_ALLOWED_HOSTS": "192.0.2.10,fleet.example.com",
                "FLEET_WEB_DIR": "/nonexistent", "FLEET_POLL": "off",
                "FLEET_TLS_CERT_FILE": str(key.with_suffix(".crt"))}
 
 subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj",
-                "/CN=test", "-keyout", "/dev/null", "-out", str(key.with_suffix(".crt"))],
+                "/CN=test", "-days", "800", "-keyout", "/dev/null", "-out", str(key.with_suffix(".crt"))],
                check=True, capture_output=True)
 
 import pyotp  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import text  # noqa: E402
+from sqlalchemy import create_engine, event, text  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from fleet import cli  # noqa: E402
-from fleet.db import get_engine  # noqa: E402
+from fleet.db import get_db, get_engine  # noqa: E402
 from fleet.main import app  # noqa: E402
 
 BASE = "https://192.0.2.10:7777"
@@ -43,6 +47,25 @@ def tables():
     yield config
 
 
+@pytest.fixture(scope="session", autouse=True)
+def app_engine(tables):
+    """The whole app is tested with the rights that it has in real use, so that a missing one shows up here."""
+    engine = create_engine(URL)
+
+    @event.listens_for(engine, "connect")
+    def limit(connection, _):
+        connection.execute("SET ROLE fleet_app")
+        connection.commit()
+
+    def limited():
+        with Session(engine, expire_on_commit=False) as db:
+            yield db
+
+    app.dependency_overrides[get_db] = limited
+    yield engine
+    engine.dispose()
+
+
 @pytest.fixture(autouse=True)
 def clean():
     with get_engine().begin() as c:
@@ -54,8 +77,8 @@ def clean():
 
 
 @pytest.fixture
-def db():
-    with Session(get_engine()) as s:
+def db(app_engine):
+    with Session(app_engine) as s:
         yield s
 
 

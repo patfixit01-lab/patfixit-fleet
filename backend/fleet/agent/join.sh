@@ -20,6 +20,9 @@ work=""
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 find_engine_home() {  # sets OWNER and DATA_HOME: whose PatFixIt data the actions work on
+    local saved=()  # connected before: keep that folder, whoever runs this now. Another one would hold other data of the same apps
+    mapfile -t saved < <(python3 -c 'import json, sys; e = json.load(open(sys.argv[1])); print(e["user"], e["home"], sep="\n")' "$LIB/engine.json" 2>/dev/null)
+    if [[ ${#saved[@]} -eq 2 && -e ${saved[1]}/config/apps.map ]]; then OWNER=${saved[0]}; DATA_HOME=${saved[1]}; return 0; fi
     OWNER=${SUDO_USER:-root}; DATA_HOME=$(getent passwd "$OWNER" | cut -d: -f6)/patfixit
     [[ -e $DATA_HOME/config/apps.map ]] && return 0
     local f found=(); for f in /home/*/patfixit/config/apps.map /root/patfixit/config/apps.map; do [[ -e $f ]] && found+=("$f"); done
@@ -102,13 +105,19 @@ COLLECT
         cat > "$LIB/act.new" <<'ACT'
 @ACT@
 ACT
+        # What a later update is checked against. The key is empty when this Fleet has no signed programs.
+        cat > "$LIB/programs.txt" <<'PROGRAMS'
+@PROGRAMS@
+PROGRAMS
+        printf '%s\n' '@RELEASE_KEY@' > "$LIB/release.pub"
+        chmod 644 "$LIB/programs.txt" "$LIB/release.pub"
         install -o root -g root -m 755 "$work/patfixit.sh" "$LIB/patfixit.sh"
         OWNER=$OWNER DATA_HOME=$DATA_HOME python3 -c '
 import json, os
 print(json.dumps({"user": os.environ["OWNER"], "home": os.environ["DATA_HOME"]}))' > "$LIB/engine.json"
         chmod 644 "$LIB/engine.json"
     else
-        rm -f "$LIB/act" "$LIB/patfixit.sh" "$LIB/engine.json"
+        rm -f "$LIB/act" "$LIB/patfixit.sh" "$LIB/engine.json" "$LIB/programs.txt" "$LIB/release.pub"
     fi
     cat > "$LIB/gate.new" <<GATE
 #!/bin/sh

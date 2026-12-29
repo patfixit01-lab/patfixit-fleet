@@ -1,6 +1,10 @@
-"""Tells you about problems by Telegram and ntfy: once when a problem stays, and once when it is over."""
+"""Tells you about problems by Telegram and ntfy: once when a problem stays, and once when it is over.
+
+And pings a monitor such as Uptime Kuma, so that the monitor can tell you when Fleet itself is down.
+"""
 import asyncio
 import base64
+import http.client
 import json
 import logging
 import re
@@ -16,7 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import audit, backups
+from . import audit, backups, certificate
 from .auth import Admin, Db, FreshAdmin, client_ip, now, problem
 from .db import get_engine
 from .models import Alert, Host, Setting
@@ -27,7 +31,9 @@ log = logging.getLogger("fleet.alerts")
 router = APIRouter(prefix="/api/v1")
 EVERY, STAYS = 30, timedelta(minutes=2)  # shorter problems, such as a restart, are not worth a message
 CONTEXT = "alerts"
-TOLD, OWN = "backup_told", (0, "backup")  # a problem of Fleet itself belongs to no server
+PING_EVERY, PING_TIMEOUT = 60, 10  # seconds
+OWN = 0  # a problem of Fleet itself belongs to no server
+TOLD = {"backup": "backup_told", "certificate": "certificate_told"}  # which of those were told
 
 
 class Channels(BaseModel):
@@ -35,6 +41,7 @@ class Channels(BaseModel):
     telegram_chat: str = ""
     ntfy_url: str = ""
     ntfy_token: str = ""
+    ping_url: str = ""  # holds the monitor's secret, so it is never sent to the page
 
 
 class ChannelsChange(BaseModel):
@@ -43,6 +50,7 @@ class ChannelsChange(BaseModel):
     telegram_chat: str | None = Field(default=None, max_length=40)
     ntfy_url: str | None = Field(default=None, max_length=300)
     ntfy_token: str | None = Field(default=None, max_length=200)
+    ping_url: str | None = Field(default=None, max_length=300)
 
 
 def load(db: Session) -> Channels:
@@ -85,9 +93,43 @@ def send(c: Channels, title: str, text: str, urgent: bool) -> list[str]:
     return bad
 
 
+# --------------------------------------------------------------------- The ping
+def ping(url: str) -> str | None:
+    """Calls the monitor. Returns what went wrong, without the address."""
+    try:
+        with urllib.request.build_opener(NoRedirect).open(url, timeout=PING_TIMEOUT) as r:
+            r.read(1000)
+    except urllib.error.HTTPError as e:
+        return f"The monitor answered with error {e.code}"
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        return f"The monitor can't be reached ({type(e).__name__})"
+    return None
+
+
+def beat() -> None:
+    """Reads the address from the database first: without the database Fleet is down, and no ping goes out."""
+    with Session(get_engine()) as db:
+        url = load(db).ping_url
+    if url and (bad := ping(url)):
+        log.warning("ping not sent: %s", bad)
+
+
+async def supervise_ping() -> None:
+    """Apart from the alerts, so that a monitor that hangs doesn't delay them."""
+    while True:
+        try:
+            await run_in_threadpool(beat)
+        except Exception as e:
+            log.error("pinging the monitor failed: %s", type(e).__name__)
+        await asyncio.sleep(PING_EVERY)
+
+
 # ---------------------------------------------------------------------- Watching
-def check() -> tuple[Channels, list[tuple[str, str, bool, list[tuple[int, str]]]]]:
-    """Compares the problems of now with the known ones. Returns the messages to send."""
+def check() -> tuple[Channels, list[tuple[str, str, bool, list[tuple[int, str]], bool]]]:
+    """Compares the problems of now with the known ones. Returns the messages to send.
+
+    The last part of a message says that it ends a problem. What is over stays known until that message arrived.
+    """
     messages = []
     with Session(get_engine()) as db:
         channels, at = load(db), now()
@@ -110,33 +152,42 @@ def check() -> tuple[Channels, list[tuple[str, str, bool, list[tuple[int, str]]]
                     begun.append(a)
             for key, gone in old.items():
                 if key not in found and not hidden:
-                    if gone.sent_at is not None:
-                        over.append(gone.text)
-                    db.delete(gone)
+                    if gone.sent_at is None:
+                        db.delete(gone)
+                    else:
+                        over.append(gone)
             name = f"{h.name} ({h.customer})" if h.customer else h.name
             if begun:
                 messages.append((f"Problem: {name}", "\n".join(a.text for a in begun),
-                                 any(a.level == "critical" for a in begun), [(h.id, a.key) for a in begun]))
+                                 any(a.level == "critical" for a in begun), [(h.id, a.key) for a in begun], False))
             if over:
-                messages.append((f"OK again: {name}", "\n".join(f"Over: {t}" for t in over), False, []))
-        backup = backups.state(db)["problem"]
-        if backup and not db.get(Setting, TOLD):
-            messages.append(("Problem: Fleet's backup", backup, True, [OWN]))
-        elif not backup and (told := db.get(Setting, TOLD)):
-            messages.append(("OK again: Fleet's backup", "The last backup is good.", False, []))
-            db.delete(told)
+                messages.append((f"OK again: {name}", "\n".join(f"Over: {a.text}" for a in over), False,
+                                 [(h.id, a.key) for a in over], True))
+        for key, title, found_now, ok in (
+                ("backup", "Fleet's backup", backups.state(db)["problem"], "The last backup is good."),
+                ("certificate", "Fleet's certificate", certificate.state()["problem"], "The certificate is good.")):
+            told = db.get(Setting, TOLD[key]) is not None
+            if found_now and not told:
+                messages.append((f"Problem: {title}", found_now, True, [(OWN, key)], False))
+            elif not found_now and told:
+                messages.append((f"OK again: {title}", ok, False, [(OWN, key)], True))
         db.commit()
     return channels, messages
 
 
-def mark_sent(keys: list[tuple[int, str]]) -> None:
+def mark_sent(keys: list[tuple[int, str]], over: bool) -> None:
     with Session(get_engine()) as db:
         for key in keys:
-            if key == OWN:
-                db.merge(Setting(key=TOLD, value=True))
+            if key[0] == OWN:
+                if not over:
+                    db.merge(Setting(key=TOLD[key[1]], value=True))
+                elif told := db.get(Setting, TOLD[key[1]]):
+                    db.delete(told)
                 continue
             a = db.get(Alert, key)
-            if a:
+            if a and over:
+                db.delete(a)
+            elif a:
                 a.sent_at = now()
         db.commit()
 
@@ -144,14 +195,17 @@ def mark_sent(keys: list[tuple[int, str]]) -> None:
 def once() -> None:
     channels, messages = check()
     if not (channels.ntfy_url or (channels.telegram_token and channels.telegram_chat)):
+        for *_, keys, over in messages:
+            if over:  # nobody to tell. Don't keep it, or it would arrive when a channel is set up again
+                mark_sent(keys, over)
         return
-    for title, text, urgent, keys in messages:
+    for title, text, urgent, keys, over in messages:
         bad = send(channels, title, text, urgent)
         for b in bad:
             log.warning("alert not sent: %s", b)
         count = bool(channels.ntfy_url) + bool(channels.telegram_token and channels.telegram_chat)
         if len(bad) < count:  # otherwise it is tried again next time
-            mark_sent(keys)
+            mark_sent(keys, over)
 
 
 async def supervise() -> None:
@@ -168,7 +222,17 @@ async def supervise() -> None:
 def channels(s: Admin, db: Db) -> dict[str, Any]:
     c = load(db)
     return {"telegram": bool(c.telegram_token), "telegram_chat": c.telegram_chat, "ntfy_url": c.ntfy_url,
-            "ntfy_token": bool(c.ntfy_token)}
+            "ntfy_token": bool(c.ntfy_token), "ping": bool(c.ping_url)}
+
+
+def web_address(url: str) -> bool:
+    try:
+        u = urlsplit(url)
+        _ = u.port  # raises for a port that is no number
+    except ValueError:
+        return False
+    return bool(u.scheme in ("http", "https") and u.hostname and not u.username
+                and re.fullmatch(r"[\x21-\x7e]+", url))
 
 
 @router.patch("/alert-channels")
@@ -185,6 +249,8 @@ def change(body: ChannelsChange, s: FreshAdmin, request: Request, db: Db) -> dic
             raise problem(422, "bad_url", "Use the full address with the topic, such as https://ntfy.sh/my-topic")
     if c.ntfy_token and not re.fullmatch(r"[\x21-\x7e]+", c.ntfy_token):
         raise problem(422, "bad_token", "The ntfy token has characters that can't be right.")
+    if c.ping_url and not web_address(c.ping_url):
+        raise problem(422, "bad_url", "Use the full push address of your monitor, starting with http:// or https://")
     db.merge(Setting(key="alerts", value=base64.b64encode(encrypt(c.model_dump_json(), CONTEXT)).decode()))
     audit.write(db, s.user.username, client_ip(request), "alerts.change")
     db.commit()
@@ -194,9 +260,11 @@ def change(body: ChannelsChange, s: FreshAdmin, request: Request, db: Db) -> dic
 @router.post("/alert-channels/test", status_code=204)
 def test(s: Admin, db: Db) -> None:
     c = load(db)
-    if not (c.ntfy_url or (c.telegram_token and c.telegram_chat)):
-        raise problem(409, "no_channel", "Set up Telegram or ntfy first.")
+    if not (c.ntfy_url or c.ping_url or (c.telegram_token and c.telegram_chat)):
+        raise problem(409, "no_channel", "Set up Telegram, ntfy or the ping first.")
     db.rollback()
     bad = send(c, "PatFixIt Fleet", "This is a test. Alerts arrive here.", False)
+    if c.ping_url and (failed := ping(c.ping_url)):
+        bad.append(failed)
     if bad:
         raise problem(502, "not_sent", ". ".join(bad) + ".")

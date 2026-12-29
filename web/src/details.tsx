@@ -1,7 +1,7 @@
 /** One container or service with everything that helps to see how it is, and the page that solves a problem and checks it. */
 import { useCallback, useEffect, useState } from "react";
 import { type Action, api, type HostDetails, type Operation, type Problem, type Report, type Running } from "./api";
-import { closed, Live, Question, Said, serviceActions } from "./control";
+import { closed, Live, Notes, Question, Said, serviceActions } from "./control";
 import { type Ask, pageOf } from "./running";
 import { ContainerState } from "./servers";
 import { ago, duration, Notice, size, useLoad, when } from "./ui";
@@ -42,7 +42,7 @@ export function AppPage({ hostId, name, row, can, ask, done }: { hostId: number;
       {!row && <p>This container isn't on the server any more. New ones show up within a minute.</p>}
       {row && host && (
         <>
-          <p className="dim">{shown} on <a href={`#command/manage/${row.host_id}`}>{row.host}</a>, {row.image}</p>
+          <p className="dim">{shown} on <a href={`#command/manage/${row.host_id}`}>{row.host}</a>, {row.image}{row.notes && <>. <Notes link={row.notes} name={row.product || row.app} /></>}</p>
           <div className="control">
             {page && <a className="button primary" href={page} target="_blank" rel="noreferrer">Open</a>}
             {usable && names.map(can).filter((a): a is Action => !!a && a.since <= row.agent).map((a) => (

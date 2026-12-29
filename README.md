@@ -2,7 +2,7 @@
 
 One command center for all your self-hosted servers, in the browser on a computer or a phone. See them live, control them, and manage their apps for one customer or many.
 
-> **Version 0.5.** Windows servers, and discovery: Fleet finds what runs on your servers and tells you what changed. Servers that you connected with an older version keep working. [Connect them again](#already-connected-with-an-older-version) to get what is new.
+> **Version 0.6.** Separate customers, a command center with fixes and several actions at once, tested nightly backups, and updates by release. Servers that you connected with an older version keep working. [Connect them again](#already-connected-with-an-older-version) to get what is new.
 
 ![A server with its control buttons, apps and containers](docs/images/server.png)
 
@@ -23,7 +23,7 @@ One command center for all your self-hosted servers, in the browser on a compute
 | **Servers** | Back up and test the backup, check for and install system updates, run a check-up, clean up images, restart failed services, restart, switch off |
 | **Command center** | Tabs: Apps, Install apps, Manage servers, Command line, Many servers, Discovery. On many servers, updates go one server at a time and stop when one fails |
 | **Customers** | Group servers by customer, search, select a whole customer. Each user sees only the customers that an admin chose for them |
-| **Alerts** | Telegram and ntfy: when a problem stays, and when it is over |
+| **Alerts** | Telegram and ntfy: when a problem stays, and when it is over. A ping to Uptime Kuma, so that you also hear when [Fleet itself is down](#hear-when-fleet-is-down) |
 | **API** | Tokens for your own scripts, read-only or with everyday actions. See [the API](docs/API.md) |
 | **People** | Password with one-time code, sign-up with approval, three roles, activity list and audit log |
 
@@ -31,17 +31,16 @@ One command center for all your self-hosted servers, in the browser on a compute
 
 ![The command center: one action, many servers](docs/images/command-center.png)
 
-## What's new in 0.5
+## What's new in 0.6
 
 | New | What it means for you |
 |---|---|
-| **Windows servers** | Connect them with one PowerShell command. See their state, control services and containers, restart them |
-| **Discovery** | Fleet tells you what is new, changed or gone on your servers, and which other devices it noticed |
-| **Integrations Center** | Fleet recognizes about 60 products. You approve a check, and Fleet tells you when one stops answering |
-| **Safe updates** | An update that fails goes back by itself, with its data. Backups from older versions can be restored |
-| **Better protection** | Changes of accounts, servers, alerts, tokens and discovery need a new one-time code. A connected server can't be pushed out by another one |
-| **Fewer wrong messages** | No false "container gone" any more. Full ZFS pools and containers that ran out of memory are shown as problems |
-| **From anywhere** | A guide for [Twingate](docs/TWINGATE.md), without an open port |
+| **Separate customers** | Each user sees only the customers that an admin chose for them |
+| **Command center** | Install and manage apps on several servers at once, see everything about a container, fix problems with one button |
+| **Nightly backups** | Each one is tested, and a copy can go to another machine |
+| **Updates by release** | `upgrade` installs the newest release, and `rollback` undoes it |
+| **Better protection** | The app can't change the audit log. The images it runs on are pinned |
+| **Reverse proxy** | Fleet can answer to a name of your own |
 
 Everything in detail, also what was not tested yet: [changelog](CHANGELOG.md). Known weak points and the next steps: [engineering review](docs/ENGINEERING-REVIEW.md).
 
@@ -66,7 +65,7 @@ flowchart LR
 5. **Noticing:** every 5 minutes Fleet compares the reports with what was there before. It doesn't scan your network.
 6. **Telling you:** a problem that stays for 2 minutes sends an alert, and another message says when it is over.
 
-**When Fleet is off, your servers and apps go on as before.** Only the dashboard and its alerts are missing.
+**When Fleet is off, your servers and apps go on as before.** Only the dashboard and its alerts are missing. A monitor outside Fleet can [tell you](#hear-when-fleet-is-down).
 
 ## Step 1: Prepare a server
 
@@ -99,6 +98,8 @@ If the server has several addresses, choose one: `sudo ./install.sh install --ad
 ## Step 3: Trust the certificate
 
 Fleet makes its own certificate, so your browser warns you until you trust it. You do this once for each device. The certificate authority can sign for this one address only.
+
+The certificate itself lasts about two years and is renewed when you install or update. 60 days before it ends, the overview says so, and Telegram or ntfy tell you.
 
 On the server, make a copy that you can fetch:
 
@@ -147,6 +148,8 @@ The first numbers appear after a few seconds, and all its apps within a minute, 
 
 Update Fleet, then connect each server again with **Look and control**. That brings Fleet's new program to it. Its customer and history stay; a name you changed goes back to the host name.
 
+Linux servers with control, added again once after you [made your signing key](docs/SERVER-UPDATES.md), can later be updated from the **Servers** page with one approval.
+
 **To disconnect:** remove the server in Fleet, then run `sudo /usr/local/lib/patfixit-fleet/remove` on it.
 
 ## Step 6: Put it on your phone
@@ -184,6 +187,22 @@ To stop new requests, untick "People on this network can request an account" und
 
 "Not known" means that the connection was lost and Fleet can't tell how it ended. Look on the server before you try again.
 
+## Two customers with the same addresses
+
+Many networks use addresses such as `192.168.1.10`. Fleet keeps one server per address **for each customer**, so choose the customer on the **Add server** page. A join code only ever takes over a server of its own customer. So when you connect a customer's server again after installing it anew, choose the customer; without it, you get a second entry instead.
+
+**That alone does not let Fleet reach both.** Fleet connects to the address that the server reports, and from Fleet's network one address leads to one machine only. If both report the same one, Fleet checks each machine's SSH key, stops talking to the one it can't reach, and says so. To reach both, give each server an address of its own as Fleet sees it: a VPN on the server, such as Tailscale or WireGuard, does that. Routing two identical networks with address translation in a router is not enough, because the server still reports its local address.
+
+## Hear when Fleet is down
+
+Fleet can't send an alert when it is off. So it calls a monitor every minute, and the monitor tells you when the calls stop.
+
+1. In [Uptime Kuma](https://github.com/louislam/uptime-kuma), add a monitor of the type **Push**. Keep its heartbeat interval at 60 seconds, give it 2 or 3 retries, and set up where it sends its message.
+2. Copy its push address into Fleet: **Settings**, **Alerts**, **When Fleet is down**, **Save ping**.
+3. Press **Send a test**. The monitor turns green.
+
+Run the monitor on **another machine** than Fleet, or both are gone together. Any service that expects a regular call to an address works, such as Healthchecks. The address holds a secret, so Fleet stores it encrypted and doesn't show it again. With `https`, the monitor needs a certificate that is trusted publicly.
+
 ## Everyday commands
 
 Run them in `~/patfixit-fleet`:
@@ -197,10 +216,43 @@ Run them in `~/patfixit-fleet`:
 | `sudo ./install.sh backup` | Back up the database now |
 | `sudo ./install.sh restore FILE` | Put a backup back, also one from an older version. Backs up the current state first |
 | `sudo ./install.sh reset-user NAME` | New password when someone is locked out |
-| `git pull && sudo ./install.sh install` | Update. Makes a backup first, and goes back by itself when it fails |
+| `sudo ./install.sh upgrade` | [Update](#update) to the newest release. Makes a backup first, and goes back by itself when it fails |
+| `sudo ./install.sh upgrade --check` | Only look whether there is a newer one |
+| `sudo ./install.sh upgrade --main` | The newest version of `main` instead, which is not released yet |
+| `sudo ./install.sh rollback` | Undo the last update, with the data from before it |
+| `sudo ./install.sh install --hostname NAME` | Also answer to a name, for a [reverse proxy](docs/UBUNTU-INSTALLATION.md#behind-a-reverse-proxy) |
 | `sudo ./install.sh uninstall` | Remove Fleet, **keep** the data |
 
 **Switch on nightly backups with a copy on another machine** ([how](docs/BACKUPS.md)), and keep `/opt/patfixit-fleet/secrets/master_key` in a different place. Without that key, a restored Fleet can't read the one-time code setups.
+
+## Update
+
+```bash
+cd ~/patfixit-fleet
+sudo ./install.sh upgrade
+```
+
+It takes the newest [release](docs/RELEASES.md). As long as there is none, it takes the newest version of `main`. It shows what is new and asks first. Then it makes a backup, builds the new version while Fleet goes on, and restarts Fleet. Address, accounts, data and certificate stay. If the update fails, the version from before runs again with its data.
+
+Then:
+
+1. `sudo ./install.sh status` shows the version and release that run, and whether Fleet is healthy.
+2. When the [changelog](CHANGELOG.md) says so, [connect your servers again](#already-connected-with-an-older-version).
+
+**"Unknown command: upgrade"?** Your version is from before this command. Update once like this, and use `upgrade` from then on:
+
+```bash
+cd ~/patfixit-fleet
+git switch main && git pull --ff-only && sudo ./install.sh install
+```
+
+**Only if the new version gives you trouble,** go back. It is not a part of updating, and what changed in Fleet since the update is lost:
+
+```bash
+sudo ./install.sh rollback
+```
+
+It knows the version and the backup from before the last `upgrade`. More in [the installation guide](docs/UBUNTU-INSTALLATION.md#update).
 
 ## If something goes wrong
 
@@ -219,8 +271,12 @@ Run them in `~/patfixit-fleet`:
 | "Fleet's program there is older" | [Connect it again](#already-connected-with-an-older-version) |
 | A server is missing in the command center | The box at the top of that page says why |
 | "Belongs to another server that is connected already" | Two servers have used one address. Remove the old one in Fleet, then connect the new one |
-| "Another action is still running" | One at a time for each server. Wait, or look under Activity |
+| "Waits until the actions before it are done" | One at a time for each server. It starts by itself, within 6 hours, or press Cancel |
+| "Waits: Someone changes apps with patfixit.sh in a terminal" | It starts by itself when that is done |
+| "Another action is still running" | Restarting a server and switching it off never wait. Try again when the server has nothing to do |
 | The one-time code is always wrong | Check the clock: `timedatectl` on the server must say it is synchronized |
+| "Files in ... were changed" during an update | The message names them. `git stash` puts your changes aside, then run it again |
+| "There is no backup ..." | The message lists the newest ones. Use one of those names |
 | Installation failed | The last lines are on the screen, everything is in `/var/log/patfixit-fleet.log` |
 
 More in [the installation guide](docs/UBUNTU-INSTALLATION.md#troubleshooting).
@@ -242,6 +298,8 @@ More in [the installation guide](docs/UBUNTU-INSTALLATION.md#troubleshooting).
 - **With control switched on, whoever takes over Fleet can use that list on your servers,** including installing apps and switching servers off. Keep Fleet on your own network, and connect servers that only need watching as "Look only".
 - It checks the SSH host key of each server every time, and stops when it changed.
 - It never reads the environment variables of containers, because they hold passwords.
+- The app can add to the audit log but not change it: it logs in to the database with fewer rights than the owner.
+- The images it is built from and runs on are pinned by digest. Newer ones arrive with updates of Fleet.
 
 Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 
@@ -252,8 +310,8 @@ Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 | F1, F2a | Installer, login, accounts, live view | Done |
 | F2b, F2c | Alerts by Telegram and ntfy, API tokens | Done. MCP comes later |
 | F3 | Control, app catalog, backups, command center, customers, services, command line | Done |
-| 0.5 | Windows servers, discovery, Integrations Center, safe updates | **This version** |
-| After 0.5 | Tested backup each night, copy on another machine | On `main` |
+| 0.5 | Windows servers, discovery, Integrations Center, safe updates | Done |
+| 0.6 | Customers kept apart, command center, nightly backups, releases | **This version** |
 | Next | Schedules for checks, a second lock between customers in the database | Planned |
 | F4 | SAFE TO UNPLUG and maintenance mode. Needs a test on real hardware | Planned |
 | F5, F6 | Proxmox, and a decision about a terminal | Planned |
@@ -271,9 +329,9 @@ cd backend && FLEET_TEST_DATABASE_URL="postgresql+psycopg:///fleet_test" ../.ven
 cd ../web && npm ci && npm run build
 ```
 
-The tests empty that database. `deploy/test-install.sh` tests the installer on a throwaway machine.
+The tests empty that database, and need a database user that may create roles. `deploy/test-install.sh` tests the installer on a throwaway machine.
 
-Documents: [security and operations](docs/SECURITY-AND-OPERATIONS.md), [API](docs/API.md), [decisions](docs/DECISIONS.md), [what is tested](docs/DEVELOPMENT_STATUS.md), [review and next steps](docs/ENGINEERING-REVIEW.md), [roadmap](docs/IMPLEMENTATION_ROADMAP.md), [old plans](docs/archive/README.md).
+Documents: [security and operations](docs/SECURITY-AND-OPERATIONS.md), [API](docs/API.md), [decisions](docs/DECISIONS.md), [what is tested](docs/DEVELOPMENT_STATUS.md), [review and next steps](docs/ENGINEERING-REVIEW.md), [roadmap](docs/IMPLEMENTATION_ROADMAP.md), [regression checklist](docs/REGRESSION.md), [old plans](docs/archive/README.md).
 
 | Repository | Role |
 |---|---|

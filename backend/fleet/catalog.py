@@ -530,6 +530,46 @@ HINTS = {
     "mariadb": "User root, password MARIADB_ROOT_PASSWORD. " + _WHERE.format("MARIADB_ROOT"),
     "mongodb": "User admin, password MONGODB_ROOT_PASSWORD. " + _WHERE.format("MONGODB_ROOT"),
 }
+# What changed in new versions, for the apps of patfixit.sh. Read it before an update.
+RELEASES = {name: f"https://github.com/{project}/releases" for name, project in {
+    "homarr": "homarr-labs/homarr",
+    "portainer": "portainer/portainer",
+    "yacht": "SelfhostedPro/Yacht",
+    "dockhand": "Finsys/dockhand",
+    "homepage": "gethomepage/homepage",
+    "dozzle": "amir20/dozzle",
+    "uptime-kuma": "louislam/uptime-kuma",
+    "glances": "nicolargo/glances",
+    "beszel": "henrygd/beszel",
+    "scrutiny": "AnalogJ/scrutiny",
+    "vaultwarden": "dani-garcia/vaultwarden",
+    "wazuh": "wazuh/wazuh",
+    "filebrowser": "filebrowser/filebrowser",
+    "filerise": "error311/FileRise",
+    "paperless": "paperless-ngx/paperless-ngx",
+    "jellyfin": "jellyfin/jellyfin",
+    "navidrome": "navidrome/navidrome",
+    "immich": "immich-app/immich",
+    "it-tools": "CorentinTh/it-tools",
+    "stirling-pdf": "Stirling-Tools/Stirling-PDF",
+    "termix": "Termix-SSH/Termix",
+    "homeassistant": "home-assistant/core",
+    "activepieces": "activepieces/activepieces",
+    "ntfy": "binwiederhier/ntfy",
+    "kuku-relay": "kukuvm/kuku-relay",
+    "watchtower": "nicholas-fedor/watchtower",
+    "grafana": "grafana/grafana",
+    "cadvisor": "google/cadvisor",
+    "redis": "redis/redis",
+    "duplicati": "duplicati/duplicati",
+    "nginx-proxy-manager": "NginxProxyManager/nginx-proxy-manager",
+}.items()} | {
+    "nextcloud": "https://nextcloud.com/changelog/",
+    "postgres": "https://www.postgresql.org/docs/release/",
+    "mariadb": "https://mariadb.com/docs/release-notes",
+    "mongodb": "https://www.mongodb.com/docs/manual/release-notes/",
+    "guacamole": "https://guacamole.apache.org/releases/",
+}
 BY_KEY = {p.key: p for p in PRODUCTS}
 _IMAGES = {i: p for p in PRODUCTS for i in p.images}
 _SERVICES = {s: p for p in PRODUCTS for s in p.services}

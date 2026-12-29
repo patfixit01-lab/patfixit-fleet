@@ -2,7 +2,9 @@
 # PatFixIt Fleet, on a managed server: runs one action from the fixed list below, as root.
 # It takes one JSON request on standard input. There is no way to pass a command, an option or a path.
 # Works with Python 3.9 and later, without extra packages.
+import base64
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -18,9 +20,13 @@ VERSION = 1
 LIB = "/usr/local/lib/patfixit-fleet"
 OPS = "/var/lib/patfixit-fleet-ops"
 ENGINE = LIB + "/patfixit.sh"
+CHANGES = "/run/patfixit.lock"  # patfixit.sh holds it while it changes apps, also when a person started it
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 ENV = {"PATH": PATH, "LC_ALL": "C.UTF-8", "HOME": "/root", "TERM": "dumb"}
 MAX_REQUEST, CHUNK, KEEP = 8192, 64 * 1024, 50
+MAX_UPDATE = 512 * 1024  # only "stage" may be that large
+PROGRAMS = ("collect", "act")  # what an update replaces, besides patfixit.sh
+SIGNED_FOR = "patfixit-fleet"
 NAMES = {
     "container": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"),
     "app": re.compile(r"[a-z0-9][a-z0-9-]{0,39}"),
@@ -60,11 +66,15 @@ ACTIONS = {
     "apps.verify": ("", [ENGINE, "verify-backup"], 3600),
     "system.check": ("", ["/bin/sh", "-c", UPGRADABLE], 600),
     "system.update": ("", ["/bin/sh", "-c", UPGRADE], 2 * 3600),
+    "agent.update": ("", [LIB + "/act", "install-update"], 1200),
     "host.diagnose": ("", [ENGINE, "diagnose"], 600),
     "host.cleanup": ("", [ENGINE, "cleanup"], 1800),
     "host.reboot": ("", ["systemctl", "reboot"], 60),
     "host.poweroff": ("", ["systemctl", "poweroff"], 60),
 }
+# These need the lock of patfixit.sh. When someone works with it in a terminal, Fleet waits and asks again.
+CHANGING = ("app.deploy", "app.update", "app.remove", "app.share", "app.unshare", "apps.update", "host.cleanup",
+            "agent.update")
 # Only for looking. name: (kind of target, command). {n} is a number of lines.
 # Of a container only named fields are shown: the whole 'docker inspect' holds environment variables with passwords.
 INSPECT = ("Name:     {{.Name}}\nImage:    {{.Config.Image}}\nCreated:  {{.Created}}\nState:    {{.State.Status}}"
@@ -115,6 +125,10 @@ class Refused(Exception):
     pass
 
 
+class Busy(Refused):
+    """Not now. Nothing was started, and it can be asked again."""
+
+
 def output(command, env=ENV, timeout=30):
     try:
         r = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -160,12 +174,29 @@ def deployed():
     return ports
 
 
+def same_folder(name, folder_):
+    """Two PatFixIt folders use the same names for containers. Compose here would replace those of the other one."""
+    found = output(["docker", "ps", "-a", "--filter", "label=com.docker.compose.project=" + name, "--format",
+                    '{{.Names}}\t{{.Label "com.docker.compose.project.working_dir"}}'])
+    if found is None:
+        raise Refused("Docker does not answer here.")
+    for line in found.splitlines():
+        real, _, where = line.partition("\t")
+        if real.startswith("patfixit_") and where.startswith("/") and \
+                os.path.realpath(where) != os.path.realpath(folder_):
+            raise Refused(f"This app belongs to another PatFixIt folder, {where}. It was left alone.")
+
+
 def share(name, on):
     """Lets the network reach an app that listens on this server only, or takes that back. PatFixIt leaves this file
     alone, so the choice survives updates. The data of the app isn't touched."""
     env, port = engine_env(), deployed().get(name)
     folder_ = os.path.join(env["PATFIXIT_HOME"], "data", name)
     path = folder_ + "/docker-compose.override.yml"
+    changes = locked(CHANGES, create=True)  # held until this program ends
+    if changes is None:
+        raise Refused("Another PatFixIt run is changing apps on this server. Try again when it has finished.")
+    same_folder(name, folder_)
     compose = ["docker", "compose"] if output(["docker", "compose", "version"]) is not None else ["docker-compose"]
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
@@ -262,7 +293,12 @@ def start(op, action, target):
     command = check(action, target)
     one = locked(OPS + "/lock", create=True)
     if one is None:
-        raise Refused("Another action is still running on this server.")
+        raise Busy("Another action is still running on this server.")
+    if action in CHANGING:
+        free = locked(CHANGES, create=True)
+        if free is None:
+            raise Busy("Someone changes apps with patfixit.sh in a terminal on this server.")
+        os.close(free)  # patfixit.sh takes it itself
     for old in sorted((os.path.join(OPS, x) for x in os.listdir(OPS) if len(x) == 32), key=os.path.getmtime)[:-KEEP]:
         shutil.rmtree(old, ignore_errors=True)
     os.mkdir(d, 0o700)
@@ -493,25 +529,158 @@ def by_name(what, name):
         return 1
 
 
+# ------------------------------------------------- A newer version of these programs, signed by the owner
+def stage(manifest, signature, files):
+    """Puts aside what Fleet sent. Nothing is used before install_update() has checked it."""
+    if not (isinstance(manifest, str) and isinstance(signature, str) and isinstance(files, dict)
+            and set(files) == set(PROGRAMS) and all(isinstance(x, str) for x in files.values())):
+        raise Refused("This update is not valid.")
+    try:
+        data = {name: base64.b64decode(x, validate=True) for name, x in files.items()}
+    except ValueError:
+        raise Refused("This update can't be read.") from None
+    data |= {"programs.txt": manifest.encode(), "programs.txt.sig": signature.encode()}
+    d = OPS + "/update"
+    os.makedirs(OPS, 0o700, exist_ok=True)
+    shutil.rmtree(d, ignore_errors=True)
+    os.mkdir(d, 0o700)
+    for name, content in data.items():
+        with open(os.path.join(d, name), "wb") as f:
+            f.write(content)
+    return {"state": "staged"}
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read(MAX_UPDATE)
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def fetch(url, path):
+    subprocess.run(["curl", "-fsSL", "--proto", "=https", "--max-time", "120", "--retry", "4", url, "-o", path],
+                   check=True, env=ENV)
+
+
+def signed_by_the_owner(manifest, signature):
+    with open(LIB + "/release.pub", encoding="utf-8") as f:
+        key = f.read().split()[:2]
+    if len(key) != 2:
+        raise Refused('This server has no key to check updates with. Use "Add server" again.')
+    allowed = OPS + "/update/allowed"
+    with open(allowed, "w", encoding="utf-8") as f:
+        f.write(f'owner namespaces="{SIGNED_FOR}" {key[0]} {key[1]}\n')
+    r = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", allowed, "-I", "owner", "-n", SIGNED_FOR, "-s", signature],
+                       input=manifest, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    if r.returncode != 0:
+        raise Refused("The signature of this update is wrong. Nothing was changed.")
+
+
+def parse_programs(text):
+    """The signed list: its number, and the SHA-256 of each program."""
+    lines = text.splitlines()
+    found = re.fullmatch(r"patfixit-fleet server programs\nnumber (\d{1,9})\ncollect ([0-9a-f]{64})\n"
+                         r"act ([0-9a-f]{64})\npatfixit\.sh ([0-9a-f]{64}) (https://\S+)", "\n".join(lines))
+    if not found:
+        raise Refused("The list of this update can't be read. Nothing was changed.")
+    number, collect, act, engine, url = found.groups()
+    return int(number), {"collect": collect, "act": act}, engine, url
+
+
+def answers(program, say, expected):
+    """Whether a program that was just put in place does its work."""
+    try:
+        r = subprocess.run([program] + say[0], input=say[1], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=90, env=ENV)
+        said = json.loads(r.stdout)
+        return r.returncode == 0 and said.get("v") == expected and "error" not in said
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return False
+
+
+def replace_programs():
+    d = OPS + "/update"
+    if not os.path.exists(d + "/programs.txt"):
+        raise Refused("There is no update to install.")
+    if not os.path.exists(LIB + "/release.pub") or not os.path.exists(LIB + "/programs.txt"):
+        raise Refused('This server has no key to check updates with. Use "Add server" again.')
+    manifest = read(d + "/programs.txt")
+    signed_by_the_owner(manifest, d + "/programs.txt.sig")
+    number, wanted, engine, url = parse_programs(manifest.decode("utf-8", "replace"))
+    installed = parse_programs(read(LIB + "/programs.txt").decode("utf-8", "replace"))[0]
+    if number <= installed:
+        raise Refused(f"The update has number {number}, which is not newer than {installed} here. Nothing was changed.")
+    new = {name: read(f"{d}/{name}") for name in PROGRAMS}
+    if any(sha256(new[name]) != wanted[name] for name in PROGRAMS):
+        raise Refused("A program of this update is not the signed one. Nothing was changed.")
+    if sha256(read(LIB + "/patfixit.sh")) != engine:
+        print("Downloading patfixit.sh")
+        fetch(url, d + "/patfixit.sh")
+        new["patfixit.sh"] = read(d + "/patfixit.sh")
+        if sha256(new["patfixit.sh"]) != engine:
+            raise Refused("The downloaded patfixit.sh is not the signed one. Nothing was changed.")
+    for name, content in new.items():
+        shutil.copy2(f"{LIB}/{name}", f"{LIB}/{name}.old")
+        with open(f"{LIB}/{name}.new", "wb") as f:
+            f.write(content)
+        os.chmod(f"{LIB}/{name}.new", 0o755)  # noqa: S103  (the gate, another user, starts collect)
+    try:
+        for name in new:
+            os.replace(f"{LIB}/{name}.new", f"{LIB}/{name}")
+        if not (answers(LIB + "/collect", (["host"], b""), number)
+                and answers(LIB + "/act", ([], b'{"do": "hello"}'), VERSION)):
+            raise Refused("The new program doesn't answer on this server, so the old one is back.")
+    except BaseException:
+        for name in new:
+            os.replace(f"{LIB}/{name}.old", f"{LIB}/{name}")
+        raise
+    # Last: after an interruption the same update is still newer, and can simply be run again.
+    with open(LIB + "/programs.txt.new", "wb") as f:
+        f.write(manifest)
+    os.replace(LIB + "/programs.txt.new", LIB + "/programs.txt")
+    for name in new:
+        os.remove(f"{LIB}/{name}.old")
+    print(f"Fleet's program on this server is now number {number}.")
+
+
+def install_update():
+    """'act install-update', started by this program itself. Over SSH, sudo allows it without any word only."""
+    try:
+        replace_programs()
+        return 0
+    except (Refused, OSError, subprocess.SubprocessError) as e:
+        print(e if isinstance(e, Refused) else f"This did not work on the server ({type(e).__name__}).")
+        return 1
+
+
 def main():
+    if sys.argv[1:] == ["install-update"]:
+        sys.exit(install_update())
     if len(sys.argv) == 3:
         sys.exit(by_name(*sys.argv[1:]))
-    raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
+    raw = sys.stdin.buffer.read(MAX_UPDATE + 1)
     try:
-        if len(raw) > MAX_REQUEST:
+        if len(raw) > MAX_UPDATE:
             raise Refused("This request is too large.")
         try:
             r = json.loads(raw)
         except ValueError:
             raise Refused("This request can't be read.") from None
+        if len(raw) > MAX_REQUEST and not (isinstance(r, dict) and r.get("do") == "stage"):
+            raise Refused("This request is too large.")
         wanted = {"start": {"op", "action", "target"}, "follow": {"op", "offset"}, "logs": {"target"}, "apps": set(),
                   "view": {"name", "target", "lines"}, "services": set(),
-                  "container": {"target", "lines"}}
+                  "container": {"target", "lines"}, "stage": {"manifest", "signature", "files"}, "hello": set()}
         if not isinstance(r, dict) or not isinstance(r.get("do"), str) or set(r) - {"do"} != wanted.get(r["do"], {""}):
             raise Refused("This request is not valid.")
         do = r.pop("do")
         answer = {"start": start, "follow": follow, "logs": logs, "apps": apps, "view": view,
-                  "services": services, "container": container_report}[do](**r)
+                  "services": services, "container": container_report, "stage": stage,
+                  "hello": dict}[do](**r)
+    except Busy as e:
+        answer = {"error": str(e), "busy": True}
     except Refused as e:
         answer = {"error": str(e)}
     except (OSError, subprocess.SubprocessError) as e:

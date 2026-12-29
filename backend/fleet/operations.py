@@ -19,9 +19,9 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
-from . import audit, poller
+from . import audit, poller, programs
 from .auth import ROLES, Caller, Db, Reader, client_ip, now, own, own_host, problem
-from .catalog import DATABASES, HINTS
+from .catalog import DATABASES, HINTS, RELEASES
 from .db import get_engine
 from .models import Host, Operation
 from .poller import KeyChanged, Target, Trouble
@@ -33,6 +33,9 @@ router = APIRouter(prefix="/api/v1")
 KEEP_DAYS, KEEP_OUTPUT = 30, 200_000
 GIVE_UP = timedelta(minutes=15)  # without any answer
 GIVE_UP_OFF = timedelta(minutes=1)  # after switching a server off, silence is what we expect
+WAITS_FOR = timedelta(hours=6)  # then nobody expects it any more
+MOST_WAITING = 100  # on one server
+ASK_AGAIN = 10.0  # seconds, when patfixit.sh is busy on the server
 FOLLOW_EVERY = 1.0  # at the most. It starts quicker, because most actions take less than a second
 # Colors and cursor movements first, then every other control character except newline and tab.
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-_]")
@@ -81,6 +84,9 @@ ACTIONS = {
     "system.update": Action("Install system updates", "", "admin", True,
                             "Updates the packages of the system. When Docker is one of them, all apps restart. The "
                             "server itself doesn't restart."),
+    "agent.update": Action("Update Fleet's program", "", "admin", True,
+                           "Puts the newer program that the owner signed on the server. The server checks the "
+                           "signature, one server after the other."),
     "host.diagnose": Action("Run a check-up", "", "operator", False, "Only looks. Nothing changes.",
                             ((1, "Found something, see the output"),)),
     "host.cleanup": Action("Clean up images", "", "admin", True,
@@ -93,15 +99,20 @@ ACTIONS = {
 }
 # The version of the program on the server that brought these. All others are there from the start.
 NEEDS = {"service.start": 2, "service.stop": 2} | dict.fromkeys(
-    ("app.share", "app.unshare", "apps.verify", "system.check", "system.update"), 4)
+    ("app.share", "app.unshare", "apps.verify", "system.check", "system.update"), 4) | {"agent.update": 6}
 # Windows servers have no patfixit.sh. The same list as in agent/act.ps1.
 WINDOWS = ("container.start", "container.stop", "container.restart", "service.start", "service.stop",
            "service.restart", "host.reboot", "host.poweroff")
 ENDED = ("succeeded", "failed", "unknown")
+WAITS = "Waits until the actions before it are done"
 # Good for many servers at once. Restarting or switching off all of them by mistake would be too easy.
 SEVERAL = ("apps.check", "apps.backup", "apps.verify", "host.diagnose", "system.check", "apps.update", "system.update",
-           "host.cleanup")
-IN_TURN = ("apps.update", "system.update", "host.cleanup")  # one server after the other, and stop when one fails
+           "host.cleanup", "agent.update")
+# One request for several apps on several servers. Removing and opening to the network stay single.
+LIST = ("container.start", "container.stop", "container.restart", "app.deploy", "app.update")
+NEVER_WAIT = ("host.reboot", "host.poweroff")  # later, they would come as a surprise
+# One server after the other, and stop when one fails.
+IN_TURN = ("apps.update", "system.update", "host.cleanup", "agent.update")
 
 
 class NewOperation(BaseModel):
@@ -112,6 +123,16 @@ class NewOperation(BaseModel):
 class Several(BaseModel):
     action: str = Field(max_length=40)
     host_ids: list[int] = Field(min_length=1, max_length=200)
+
+
+class Item(BaseModel):
+    host_id: int
+    target: str = Field(min_length=1, max_length=128)
+
+
+class ListOf(BaseModel):
+    action: str = Field(max_length=40)
+    items: list[Item] = Field(min_length=1, max_length=200)
 
 
 class Install(BaseModel):
@@ -153,7 +174,8 @@ async def request(connection: Any, seconds: float = 45, **body: Any) -> dict[str
     if not isinstance(answer, dict):
         raise Trouble("The server's answer makes no sense. Connect it again to update its program.")
     if "error" in answer:
-        raise Refusal(clean(str(answer["error"])) or "The server refused, without saying why.")
+        kind = Busy if answer.get("busy") is True else Refusal
+        raise kind(clean(str(answer["error"])) or "The server refused, without saying why.")
     if answer.get("v") != 1:
         raise Trouble("The server has another version of Fleet's program. Connect it again.")
     return answer
@@ -161,6 +183,10 @@ async def request(connection: Any, seconds: float = 45, **body: Any) -> dict[str
 
 class Refusal(Trouble):
     """The server understood, and said no."""
+
+
+class Busy(Refusal):
+    """Not now: someone else works there. Nothing was started."""
 
 
 def ask_once(t: Target, seconds: float = 45, **body: Any) -> dict[str, Any]:
@@ -231,6 +257,15 @@ def verdict(action: str, code: int) -> dict[str, Any]:
     return {"status": "failed", "note": text_, "exit_code": code}
 
 
+async def begin(connection: Any, op: Operation) -> None:
+    if op.action == "agent.update":  # the server needs the files before it can start
+        files = programs.bundle()
+        if files is None:
+            raise Refusal("This version of Fleet has no signed server programs.")
+        await request(connection, do="stage", **files)
+    await request(connection, do="start", op=op.id, action=op.action, target=op.target)
+
+
 async def run(op_id: str) -> None:
     """From the start, or from where it was when Fleet itself was restarted."""
     loaded = await run_in_threadpool(load, op_id)
@@ -254,18 +289,21 @@ async def run(op_id: str) -> None:
                     connection = await poller.connect(t)
                 if not sent:
                     # Written down first: from here on nobody can be sure that nothing happened.
-                    await run_in_threadpool(change, op_id, status="running")
+                    await run_in_threadpool(change, op_id, status="running", note="")
                     if await run_in_threadpool(load, op_id) is None:  # cancelled in the same moment
                         return
                     sent = True
-                    await request(connection, do="start", op=op_id, action=op.action, target=op.target)
+                    await begin(connection, op)
                 try:
                     f = Follow.model_validate(await request(connection, do="follow", op=op_id, offset=offset))
                 except ValidationError as e:
                     raise Trouble("The server's answer makes no sense.") from e
+                except Refusal as e:
+                    # It was asked to start already, so this says nothing about how the action went.
+                    raise Trouble(str(e)) from e
                 if f.state == "missing":
                     # The connection was lost before the request arrived. The number makes a second try safe.
-                    await request(connection, do="start", op=op_id, action=op.action, target=op.target)
+                    await begin(connection, op)
                     continue
                 last_answer, offset = now(), f.offset
                 values: dict[str, Any] = {"offset": offset, "note": ""}
@@ -277,6 +315,13 @@ async def run(op_id: str) -> None:
                 await run_in_threadpool(change, op_id, plain(f.text), **values)
                 if f.state != "running":
                     return
+            except Busy as e:
+                if op.action in NEVER_WAIT:
+                    await run_in_threadpool(change, op_id, status="failed", note=str(e))
+                    return
+                await run_in_threadpool(change, op_id, status="queued", note=f"Waits: {e}"[:300])
+                await asyncio.sleep(ASK_AGAIN)  # then the loop below takes it up again
+                return
             except Refusal as e:
                 await run_in_threadpool(change, op_id, status="failed", note=str(e))
                 return
@@ -308,27 +353,33 @@ async def run(op_id: str) -> None:
 
 
 def open_operations() -> list[str]:
-    """What has to be followed or started now."""
-    ready, skipped = [], []
+    """What has to be followed or started now. Each server does one thing at a time, in the order of the requests."""
+    ready, ended = [], []
+    busy: set[int] = set()
     with Session(get_engine()) as db:
-        for op in db.scalars(select(Operation).where(Operation.status.in_(("queued", "running")))
-                             .order_by(Operation.batch, Operation.place)):
-            if op.status == "queued" and op.batch and op.action == "app.deploy":
-                # Several apps on one server: one after the other. One that fails doesn't stop the rest.
-                if db.scalar(select(Operation.id).where(Operation.batch == op.batch, Operation.place < op.place,
-                                                        Operation.status.in_(("queued", "running"))).limit(1)):
-                    continue
-            elif op.status == "queued" and op.batch and op.action in IN_TURN:
+        found = list(db.scalars(select(Operation).where(Operation.status.in_(("queued", "running")))
+                                .order_by(Operation.created_at, Operation.place)))
+        running = {op.host_id for op in found if op.status == "running"}
+        for op in found:
+            if op.status == "running":
+                ready.append(op.id)
+                continue
+            in_turn = bool(op.batch) and op.action in IN_TURN
+            if in_turn:  # one server after the other, and none after one that failed
                 earlier = set(db.scalars(select(Operation.status).where(Operation.batch == op.batch,
                                                                        Operation.place < op.place)))
                 if earlier & {"failed", "unknown"}:
-                    skipped.append(op.id)
+                    ended.append((op.id, "Not started, because it did not work on a server before this one"))
                     continue
-                if earlier & {"queued", "running"}:
-                    continue
-            ready.append(op.id)
-    for op_id in skipped:
-        change(op_id, status="failed", note="Not started, because it did not work on a server before this one")
+            elif op.created_at < now() - WAITS_FOR:
+                ended.append((op.id, "Not started, because it waited too long for its turn"))
+                continue
+            first = op.host_id not in busy | running
+            busy.add(op.host_id)
+            if first and not (in_turn and earlier & {"queued", "running"}):
+                ready.append(op.id)
+    for op_id, why in ended:
+        change(op_id, only="queued", status="failed", note=why)
     return ready
 
 
@@ -394,6 +445,8 @@ def controlled(db: Session, host_id: int, caller: Caller) -> Host:
 def suits(h: Host, action: str) -> None:
     if platform_of(h) == "windows" and action not in WINDOWS:
         raise problem(409, "not_on_windows", "This works on Linux servers only, not on Windows.")
+    if action == "agent.update" and programs.bundle() is None:
+        raise problem(409, "no_signature", "This version of Fleet has no signed server programs.")
 
 
 def newest(h: Host, version: int = 2) -> None:  # 2 brought services and the command line
@@ -434,15 +487,21 @@ def allowed(name: str, target: str, c: Caller) -> Action:
 
 
 def create(db: Session, h: Host, c: Caller, ip: str, action: str, target: str = "", batch: str = "",
-           place: int = 0, check: bool = True) -> Operation:
+           place: int = 0) -> Operation:
     db.execute(text("SELECT pg_advisory_xact_lock(7777005, :h)"), {"h": h.id})
-    busy = db.scalar(select(Operation).where(Operation.host_id == h.id, Operation.status.in_(("queued", "running"))))
-    if busy and check:
+    before = list(db.scalars(select(Operation).where(Operation.host_id == h.id,
+                                                     Operation.status.in_(("queued", "running")))))
+    if before and action in NEVER_WAIT:
         raise problem(409, "busy", "Another action is still running on this server.")
+    if any(o.status == "queued" and (o.action, o.target) == (action, target) for o in before):
+        raise problem(409, "waits_already", "This is waiting for its turn already.")
+    if len(before) >= MOST_WAITING:
+        raise problem(409, "too_many", "Too many actions are waiting on this server.")
     op = Operation(id=uuid.uuid4().hex, host_id=h.id, host_name=h.name, action=action, target=target,
-                   created_by=c.name, created_at=now(), status="queued", note="", output="", offset=0,
-                   batch=batch, place=place)
+                   created_by=c.name, created_at=now(), status="queued", note=WAITS if before else "", output="",
+                   offset=0, batch=batch, place=place)
     db.add(op)
+    db.flush()  # the next one in the same request has to see it
     audit.write(db, c.name, ip, "action.start", f"{h.name}: {action} {clean(target)}".strip())
     return op
 
@@ -483,17 +542,40 @@ def start_on_several(body: Several, c: Reader, request: Request, db: Db) -> list
     return answers
 
 
+@router.post("/operations/list", status_code=202)
+def start_a_list(body: ListOf, c: Reader, request: Request, db: Db) -> list[dict[str, Any]]:
+    """The same action for several apps, also on several servers. One answer for each: the action, or why not."""
+    if body.action not in LIST:
+        raise problem(422, "one_by_one", "This action can only be started for one app at a time.")
+    a = allowed(body.action, body.items[0].target, c)
+    batch, answers = uuid.uuid4().hex, []
+    # Server by server, always in the same order, so that two requests can't wait for each other.
+    wanted = sorted(dict.fromkeys((i.host_id, i.target) for i in body.items), key=lambda i: i[0])
+    for place, (host_id, target) in enumerate(wanted):
+        try:
+            if a.target == "app" and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", target):
+                raise problem(422, "bad_target", "This name is not valid.")
+            h = controlled(db, host_id, c)
+            suits(h, body.action)
+            newest(h, NEEDS.get(body.action, 1))
+            answers.append(show(create(db, h, c, client_ip(request), body.action, target, batch, place)))
+        except HTTPException as e:
+            detail: Any = e.detail
+            answers.append({"host_id": host_id, "target": target, "error": detail["message"]})
+    db.commit()
+    bell.ring()
+    return answers
+
+
 @router.post("/hosts/{host_id}/install", status_code=202)
 def install(host_id: int, body: Install, c: Reader, request: Request, db: Db) -> list[dict[str, Any]]:
     """Several apps, one after the other. The server itself checks again that each one is in the catalog."""
     h = controlled(db, host_id, c)
     suits(h, "app.deploy")
     allowed("app.deploy", body.apps[0], c)
-    first, batch = True, uuid.uuid4().hex
-    ops = []
-    for place, name in enumerate(dict.fromkeys(body.apps)):
-        ops.append(create(db, h, c, client_ip(request), "app.deploy", name, batch, place, check=first))
-        first = False
+    batch = uuid.uuid4().hex
+    ops = [create(db, h, c, client_ip(request), "app.deploy", name, batch, place)
+           for place, name in enumerate(dict.fromkeys(body.apps))]
     db.commit()
     bell.ring()
     return [show(o) for o in ops]
@@ -507,7 +589,7 @@ def cancel(op_id: str, c: Reader, db: Db) -> None:
         raise problem(404, "not_found", "This action doesn't exist.")
     if ROLES.index(c.role) < ROLES.index(ACTIONS[op.action].role if op.action in ACTIONS else "admin"):
         raise problem(403, "not_allowed", "Your role can't cancel this.")
-    if op.status != "queued" or not op.batch:
+    if op.status != "queued":
         raise problem(409, "too_late", "This has begun already.")
     db.rollback()
     change(op_id, only="queued", status="failed", note=f"Cancelled by {c.name}")
@@ -544,7 +626,8 @@ def apps(host_id: int, c: Reader, db: Db) -> dict[str, Any]:
     for a in found.apps:
         a.category, a.description = clean(a.category), clean(a.description)
     return {"engine": clean(found.engine), "apps": [
-        a.model_dump() | {"hint": HINTS.get(a.name, ""), "database": a.name in DATABASES} for a in found.apps]}
+        a.model_dump() | {"hint": HINTS.get(a.name, ""), "database": a.name in DATABASES,
+                          "notes": RELEASES.get(a.name, "")} for a in found.apps]}
 
 
 class Check(BaseModel):

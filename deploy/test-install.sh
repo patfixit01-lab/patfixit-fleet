@@ -15,6 +15,10 @@ step "Refused before anything is changed"
 refuses sudo ./install.sh install --yes --address 8.8.8.8
 refuses sudo ./install.sh install --yes --address 192.168.255.254
 
+for name in "" fleet https://fleet.example.com fleet.example.com:7777 192.0.2.10 '*.example.com' 'a.example.com,evil.example'; do
+    refuses sudo ./install.sh install --yes --hostname "$name"
+done
+
 step "A no stops it"
 code=0; echo n | sudo ./install.sh install || code=$?
 [[ $code == 3 ]] || fail "exit code $code instead of 3"
@@ -31,8 +35,9 @@ sudo grep -qF "$setup" /var/log/patfixit-fleet.log && fail "the setup code is in
 [[ $(sudo ss -Hltn 'sport = :7777' | awk '{print $4}') == "$ip:7777" ]] || fail "listens on more than $ip"
 [[ -z $(sudo ss -Hltn 'sport = :5432') ]] || fail "the database is reachable"
 inspect=$(sudo docker inspect patfixit-fleet-app-1 patfixit-fleet-db-1)
-for f in db_password master_key; do if [[ $inspect == *"$(sudo cat $DIR/secrets/$f)"* ]]; then fail "$f shows in docker inspect"; fi; done
+for f in db_password app_db_password master_key; do if [[ $inspect == *"$(sudo cat $DIR/secrets/$f)"* ]]; then fail "$f shows in docker inspect"; fi; done
 [[ $(sudo docker exec patfixit-fleet-app-1 id -u) == 10001 ]] || fail "the app runs as another user"
+sudo docker exec patfixit-fleet-app-1 test ! -e /run/secrets/db_password || fail "the app has the password of the database's owner"
 sudo -u nobody ls $DIR/secrets 2>/dev/null && fail "other users can read the secrets"
 
 step "Use it in a browser"
@@ -87,12 +92,35 @@ sudo ./install.sh install --yes | tee /tmp/again.txt
 (( $(sudo find $DIR/backups -name '*.dump' | wc -l) == backups + 1 )) || fail "no backup before the update"
 grep -q "Setup code" /tmp/again.txt && fail "a setup code although there is an admin"
 
+step "An installation from before the images were pinned gets the pinned database image, and keeps its data"
+dbimage() { sudo docker inspect -f '{{.Config.Image}}' patfixit-fleet-db-1; }
+cp deploy/docker-compose.yml /tmp/compose.yml
+sed -i 's/\(image: postgres:17-alpine\)@sha256:[0-9a-f]*/\1/' deploy/docker-compose.yml
+sudo ./install.sh install --yes > /dev/null
+[[ $(dbimage) == postgres:17-alpine ]] || fail "the test did not start from the old image"
+cp /tmp/compose.yml deploy/docker-compose.yml
+sudo ./install.sh install --yes > /dev/null
+[[ $(dbimage) == *@sha256:* ]] || fail "the database does not run the pinned image"
+[[ $(sql "SELECT count(*) FROM users") == "$before" && $(sums) == "$old" ]] || fail "accounts or keys changed"
+
+step "A hostname for a reverse proxy: updates keep it, none removes it"
+answer() { curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --cacert /tmp/ca.crt -H "Host: $1" "$url/readyz"; }
+[[ $(answer fleet.example.com) == 421 ]] || fail "answers to a name nobody chose"
+sudo ./install.sh install --yes --hostname Fleet.Example.com
+[[ $(answer fleet.example.com) == 200 && $(answer "$ip:7777") == 200 && $(answer evil.example) == 421 ]] || fail "wrong names are answered"
+[[ $(sudo ./install.sh status) == *fleet.example.com* ]] || fail "status doesn't show the name"
+sudo ./install.sh install --yes > /dev/null
+[[ $(answer fleet.example.com) == 200 ]] || fail "an update lost the name"
+sudo ./install.sh install --yes --hostname none > /dev/null
+[[ $(answer fleet.example.com) == 421 && $(answer "$ip:7777") == 200 ]] || fail "the name was not removed"
+[[ $(sums) == "$old" ]] || fail "keys or certificates changed"
+
 step "Restore a backup from before a change of the database"
 dc() { sudo docker compose --env-file $DIR/fleet.env -f deploy/docker-compose.yml "$@"; }
 image() { sudo docker inspect -f '{{.Image}}' patfixit-fleet-app-1; }
 databases() { sql "SELECT string_agg(datname, ' ' ORDER BY datname) FROM pg_database WHERE datname LIKE 'fleet%'"; }
 version=$(sql "SELECT version_num FROM alembic_version")
-dc stop app; dc run --rm -T --no-deps app alembic downgrade -1
+dc stop app; dc run --rm -T --no-deps migrate alembic downgrade -1
 older=$(sql "SELECT version_num FROM alembic_version"); [[ $older != "$version" ]] || fail "the database is not older"
 sudo ./install.sh backup; old_dump=$(sudo find $DIR/backups -name '*.dump' | sort | tail -1)
 dc up -d --wait app
@@ -156,6 +184,83 @@ sql "INSERT INTO users (username, password_hash, role, status, totp_confirmed, t
 sudo ./install.sh install --yes --restore "$old_dump"
 [[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the backup was not used"
 [[ $(sums) == "$old" ]] || fail "keys or certificates changed"
+
+step "From before the app had a database user of its own: a failed update goes back, and a good one works"
+previous=be4dd26cb01fe053608f3b1ce6eb205ae2554ebe  # main before that change
+git fetch -q --depth=1 origin $previous; rm -rf /tmp/previous; mkdir /tmp/previous; git archive $previous | tar -x -C /tmp/previous
+login() {  # the database user of the running app
+    curl -fsS --max-time 10 --cacert /tmp/ca.crt "$url/readyz" > /dev/null || fail "Fleet doesn't answer"
+    sql "SELECT string_agg(DISTINCT usename, ',') FROM pg_stat_activity WHERE datname = 'fleet' AND application_name <> 'psql'"
+}
+# The older version doesn't know a newer database: it gives up, and the running version stays, with its data.
+new=$(sql "SELECT version_num FROM alembic_version")
+older_head=$(find /tmp/previous/backend/migrations/versions -name '[0-9]*.py' -printf '%f\n' | sort | tail -1); older_head=${older_head%%_*}
+if [[ $older_head != "$new" ]]; then
+    refuses sudo /tmp/previous/install.sh install --yes
+    curl -fsS --max-time 10 --cacert /tmp/ca.crt "$url/readyz" > /dev/null || fail "Fleet doesn't answer"
+    [[ $(sql "SELECT version_num FROM alembic_version") == "$new" && $(sql "SELECT count(*) FROM users") == "$before" ]] ||
+        fail "the older version changed the database"
+    sudo ./install.sh install --yes > /dev/null
+    dc stop app; dc run --rm -T --no-deps migrate alembic downgrade "$older_head"  # as it was in that time
+fi
+sudo /tmp/previous/install.sh install --yes > /dev/null
+[[ $(login) == fleet ]] || fail "the test did not start from the old version"
+cp backend/fleet/main.py /tmp/main.py; echo 'raise RuntimeError("test")' >> backend/fleet/main.py
+refuses sudo ./install.sh install --yes; cp /tmp/main.py backend/fleet/main.py
+[[ $(login) == fleet && $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the old version does not run again"
+sudo ./install.sh install --yes > /dev/null
+[[ $(login) == fleet_app && $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the app has no user of its own"
+[[ $(sql "SELECT has_table_privilege('fleet_app', 'audit_log', 'UPDATE') OR has_table_privilege('fleet_app', 'audit_log', 'DELETE')") == f ]] ||
+    fail "the app can change the audit log"
+
+step "Upgrade to the newest version, and roll it back"
+# A folder and a remote of their own, because CI has only one commit
+git init -q --bare -b main /tmp/origin.git; mkdir /tmp/fleet; git archive HEAD | tar -x -C /tmp/fleet
+up() { git -C /tmp/fleet -c user.name=test -c user.email=test@example.com "$@"; }
+up init -q -b main; up remote add origin /tmp/origin.git; up add -A; up commit -qm first; up push -q origin main
+first=$(up rev-parse HEAD); runs() { sudo sed -n 's/^FLEET_COMMIT=//p' $DIR/fleet.env; }
+sudo /tmp/fleet/install.sh install --yes > /dev/null
+[[ $(runs) == "$first" ]] || fail "the installed commit is not known"
+refuses sudo /tmp/fleet/install.sh rollback --yes
+[[ $(sudo /tmp/fleet/install.sh upgrade --yes) == *"up to date"* ]] || fail "sees an update that isn't there"
+echo "# newer" >> /tmp/fleet/backend/fleet/__init__.py; up commit -qam second; up push -q origin main; second=$(up rev-parse HEAD)
+up checkout -q --detach "$first"  # as after looking at an old version
+sudo /tmp/fleet/install.sh upgrade --check | tee /tmp/out
+grep -q second /tmp/out || fail "the new version is not shown"
+[[ $(up rev-parse HEAD) == "$first" && $(runs) == "$first" ]] || fail "--check changed something"
+code=0; echo n | sudo /tmp/fleet/install.sh upgrade || code=$?
+[[ $code == 3 && $(up rev-parse HEAD) == "$first" ]] || fail "a no to the upgrade changed something"
+echo "# mine" >> /tmp/fleet/README.md
+refuses sudo /tmp/fleet/install.sh upgrade --yes; grep -q README.md /tmp/out || fail "the changed file is not named"
+up checkout -q -- README.md
+sudo /tmp/fleet/install.sh upgrade --yes
+[[ $(runs) == "$second" && $(up symbolic-ref --short HEAD) == main ]] || fail "the upgrade did not install the newest version"
+[[ -z $(find /tmp/fleet ! -user "$(id -un)") ]] || fail "root left files in the folder"
+[[ $(sums) == "$old" && $(databases) == "fleet" ]] || fail "keys or databases changed"
+sql "INSERT INTO users (username, password_hash, role, status, totp_confirmed, totp_last_step) VALUES ('extra','x','viewer','pending',false,0)" > /dev/null
+refuses sudo /tmp/fleet/install.sh restore --yes $DIR/backups/FILE.dump; grep -q "backups/fleet-" /tmp/out || fail "the backups are not listed"
+last=$(sudo sed -n 's/^BACKUP=//p' $DIR/last-update); sudo cp "$last" /tmp/good.dump; echo x | sudo tee -a "$last" > /dev/null
+refuses sudo /tmp/fleet/install.sh rollback --yes  # a damaged backup
+[[ $(up symbolic-ref --short HEAD) == main && $(runs) == "$second" ]] || fail "a rollback that failed left another version in the folder"
+sudo cp /tmp/good.dump "$last"
+sudo /tmp/fleet/install.sh rollback --yes
+[[ $(runs) == "$first" && $(up rev-parse HEAD) == "$first" ]] || fail "the version from before doesn't run"
+[[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the data from before is not back"
+curl -fsS --max-time 10 --cacert /tmp/ca.crt "$url/readyz"; echo
+sudo /tmp/fleet/install.sh upgrade --yes > /dev/null
+[[ $(runs) == "$second" ]] || fail "no upgrade after a rollback"
+
+step "A release: upgrade installs it and not what came after it, and rollback goes back"
+echo "# released" >> /tmp/fleet/backend/fleet/__init__.py; up commit -qam third; third=$(up rev-parse HEAD)
+echo "# not released" >> /tmp/fleet/backend/fleet/__init__.py; up commit -qam fourth
+up tag v9.9.9 "$third"; up push -q origin main v9.9.9
+sudo /tmp/fleet/install.sh upgrade --yes > /dev/null
+[[ $(runs) == "$third" && $(up rev-parse HEAD) == "$third" ]] || fail "the release was not installed"
+[[ $(sudo /tmp/fleet/install.sh status) == *"release v9.9.9"* ]] || fail "status doesn't show the release"
+sudo /tmp/fleet/install.sh rollback --yes > /dev/null
+[[ $(runs) == "$second" ]] || fail "no rollback from a release"
+sudo /tmp/fleet/install.sh upgrade --yes > /dev/null
+[[ $(runs) == "$third" ]] || fail "no upgrade to the release after a rollback"
 
 step "A backup each night, tested, with a copy on another machine"
 me=$(id -un); mkdir -p ~/.ssh; chmod 700 ~/.ssh

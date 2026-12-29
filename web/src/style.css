@@ -294,3 +294,9 @@ div.tabs button[aria-selected="true"] { color: var(--text); box-shadow: inset 0 
 .console > h3 { margin: 1.25rem 0 .25rem; }
 .groups button.command { flex: 1 1 100%; display: grid; justify-items: start; text-align: left; padding: .4rem .75rem; }
 .command code { color: var(--text); }
+
+/* Several apps at once */
+.choose { width: 20px; height: 20px; margin: 0 .6rem 0 0; vertical-align: -.25rem; accent-color: var(--accent); }
+.chosen { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: 0 0 1rem; padding: .75rem .9rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--panel); }
+.chosen.went { position: static; display: block; }
+.several { max-height: 14rem; overflow: auto; margin: 0; padding-left: 1.2rem; overflow-wrap: anywhere; }

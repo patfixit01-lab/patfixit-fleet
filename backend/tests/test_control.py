@@ -2,6 +2,7 @@
 import asyncio
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import time
@@ -64,6 +65,7 @@ def act(tmp_path, monkeypatch):
     source = ACT.read_text().replace('LIB = "/usr/local/lib/patfixit-fleet"', f"LIB = {str(lib)!r}")
     source = source.replace('OPS = "/var/lib/patfixit-fleet-ops"', f"OPS = {str(tmp_path / 'ops')!r}")
     source = source.replace(f'PATH = "{m.PATH}"', f"PATH = {env['PATH']!r}")
+    source = source.replace("/run/patfixit.lock", str(tmp_path / "change.lock"))
     assert str(tmp_path / "ops") in source and str(bin_) in source and str(lib) in source
     runner.write_text(source)
 
@@ -197,7 +199,7 @@ def test_roles(admin, pi, add_user):
     assert op.status_code == 202 and op.json()["status"] == "queued" and op.json()["by"] == "otto"
     assert "output" not in viewer.call("GET", f"/operations/{op.json()['id']}").json()
     assert "output" in operator.call("GET", f"/operations/{op.json()['id']}").json()
-    assert go(admin, "container.start", "web").json()["code"] == "busy"
+    assert "Waits" in go(admin, "container.start", "web").json()["note"]
 
 
 def test_risky_actions_need_a_new_code(admin, pi, db):
@@ -303,6 +305,9 @@ class Gate:
             self.drop.discard(f"{do} before")
             return process.channel.get_connection().abort()
         answer = await asyncio.to_thread(self.act, raw)
+        if do == "follow" and f"{do} unreadable" in self.drop:  # what act.py says when reading a file fails
+            self.drop.discard(f"{do} unreadable")
+            answer = {"error": "This did not work on the server (OSError).", "v": 1}
         if f"{do} after" in self.drop:
             self.drop.discard(f"{do} after")
             return process.channel.get_connection().abort()
@@ -352,11 +357,26 @@ def test_what_the_server_refuses(play):
     assert op["status"] == "failed" and "no container" in op["note"]
 
 
-@pytest.mark.parametrize("drop", ["start before", "start after", "follow before", "follow after"])
+@pytest.mark.parametrize("drop", ["start before", "start after", "follow before", "follow after", "follow unreadable"])
 def test_lost_connection_never_runs_it_twice(play, act, drop):
     op, gate = play("app.deploy", "ntfy", drop=[drop])
     assert op["status"] == "succeeded" and op["output"].count("app=ntfy") == 1
     assert len([d for d in (act.path / "ops").iterdir() if d.is_dir()]) == 1
+
+
+def test_a_result_that_can_never_be_read_is_not_known(play, monkeypatch):
+    """The action was started. That Fleet can't read how it went doesn't mean that it failed."""
+    monkeypatch.setattr(operations, "GIVE_UP", timedelta(seconds=1))
+    real = operations.request
+
+    async def never_readable(connection, seconds=45, **body):
+        if body["do"] == "follow":
+            raise operations.Refusal("This did not work on the server (OSError).")
+        return await real(connection, seconds, **body)
+
+    monkeypatch.setattr(operations, "request", never_readable)
+    op, gate = play("container.restart", "web")
+    assert op["status"] == "unknown" and gate.starts == 1
 
 
 def test_dead_server_and_changed_key(play, admin, db):
@@ -420,3 +440,30 @@ def test_join_command_and_script_with_control(admin, browser):
     for left in ("@ACT@", "@ENGINE_URL@", "@ENGINE_SHA@"):
         assert left not in script
     assert "host.poweroff" in script
+
+
+def engine_home(tmp_path, saved):
+    """Which folder join.sh takes when superz connects a server with PatFixIt data of superz and of root."""
+    text = (Path(operations.__file__).parent / "agent" / "join.sh").read_text()
+    function = text[text.index("find_engine_home() {") : text.index("\nmain() {")]
+    lib, homes = tmp_path / "lib", {n: tmp_path / n for n in ("superz", "root")}
+    lib.mkdir()
+    for home in homes.values():
+        (home / "patfixit/config").mkdir(parents=True)
+        (home / "patfixit/config/apps.map").touch()
+    if saved is not None:
+        (lib / "engine.json").write_text(saved)
+    stub = f'die() {{ echo "$*"; exit 1; }}; getent() {{ echo "$2:x:1:1::{tmp_path}/$2:/bin/sh"; }}\n'
+    r = subprocess.run(["bash", "-c", stub + function + '\nfind_engine_home && echo "$OWNER $DATA_HOME"'], text=True,
+                       capture_output=True, env={"PATH": os.environ["PATH"], "SUDO_USER": "superz", "LIB": str(lib)})
+    return r.stdout.strip().replace(str(tmp_path), "")
+
+
+def test_connecting_again_keeps_the_folder_of_patfixit(tmp_path):
+    saved = json.dumps({"user": "root", "home": f"{tmp_path}/root/patfixit"})
+    assert engine_home(tmp_path, saved) == "root /root/patfixit"
+
+
+@pytest.mark.parametrize("saved", [None, "broken", '{"user": "root", "home": "/nowhere/patfixit"}'])
+def test_first_connection_takes_the_folder_of_the_user(tmp_path, saved):
+    assert engine_home(tmp_path, saved) == "superz /superz/patfixit"

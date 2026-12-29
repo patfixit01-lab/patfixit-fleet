@@ -34,7 +34,7 @@ MAX_BODY = 64 * 1024
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    work = (poller.supervise, operations.supervise, alerts.supervise,
+    work = (poller.supervise, operations.supervise, alerts.supervise, alerts.supervise_ping,
             discovery.supervise, discovery.supervise_checks) if get_settings().poll else ()
     tasks = [asyncio.create_task(f()) for f in work]
     yield

@@ -38,6 +38,7 @@ api -X POST $FLEET/hosts/1/operations -d '{"action": "container.restart", "targe
 api -X POST $FLEET/hosts/1/console -d '{"line": "docker ps"}'      # look only. For changes use operations
 api -X POST $FLEET/hosts/1/refresh                    # read this server now
 api -X POST $FLEET/operations -d '{"action": "apps.backup", "host_ids": [1, 2, 3]}'
+api -X POST $FLEET/operations/list -d '{"action": "container.restart", "items": [{"host_id": 1, "target": "patfixit_ntfy"}, {"host_id": 2, "target": "patfixit_ntfy"}]}'
 api $FLEET/operations/ID                              # state and output
 ```
 
@@ -47,6 +48,8 @@ api $FLEET/operations/ID                              # state and output
 
 - An action is accepted with `202` and an `id`. Ask for that `id` until `status` is `succeeded`, `failed` or `unknown`. `unknown` means the connection was lost: look at the server before you try again.
 - Errors look like `{"code": "busy", "message": "Another action is still running on this server."}`. Use `code` in programs.
+- **A server does one thing at a time.** An action that has to wait is accepted with status `queued` and a note. Restarting a server and switching it off never wait: they answer `busy`. The same action for the same thing waits only once: `waits_already`.
+- `POST /operations/list` starts the same action for several apps, also on several servers. It gives one entry for each: the action, or `error`. For `container.start`, `container.stop`, `container.restart`, `app.deploy` and `app.update`, at most 200.
 - `POST /operations` gives one entry for each server: the action, or `error` with the reason it was not started there.
 
 ## Command tools
