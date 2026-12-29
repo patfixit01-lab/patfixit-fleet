@@ -60,6 +60,7 @@
 - Old plans moved to `docs/archive`, because parts of them don't match the code any more.
 
 ### Fixed
+- **An "OK again" message was lost** when Telegram and ntfy could not be reached just then. It is now tried again until it arrives, like a "Problem" message.
 - **A running action was shown as failed** when the server could not read its progress once. Fleet now asks again. When it can never read it, the result is "not known" instead of "failed". Servers don't need to be connected again.
 - **Fleet and `patfixit.sh` could take over each other's apps** when they work in different folders on one server, such as `/root/patfixit` and `/home/USER/patfixit`. The new `patfixit.sh` leaves an app of another folder alone and says where it belongs. [How to get back to one folder](https://github.com/patfixit01-lab/patfixit-homelab/blob/main/docs/TROUBLESHOOTING.md#two-patfixit-folders-on-one-machine). **Run "Add server" again on each server with control** to get it.
 - "Add server" on a server that is connected already keeps the PatFixIt folder that Fleet uses there. Before, it could change to the folder of whoever ran it. To choose another one, run `sudo /usr/local/lib/patfixit-fleet/remove` first.
