@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased: update the programs on your servers with one approval
+
+### Added
+- **Update Fleet's program** on Linux servers with control, from the Servers page: one server first, then the others, and a failure stops the rest. Each server takes only a program that you signed, and never an older one. [How](docs/SERVER-UPDATES.md)
+
+### Upgrade
+- [Make your signing key](docs/SERVER-UPDATES.md) first, then run "Add server" once more on each server. Without the key, everything works as before.
+
 ## Unreleased: a warning before the certificate ends
 
 ### Added

@@ -181,6 +181,14 @@ def test_a_new_script_is_downloaded_and_checked(server, capsys, monkeypatch):
     assert server.act.install_update() == 0 and (server.lib / "patfixit.sh").read_bytes() == new
 
 
+def test_the_real_programs_pass_the_check_after_an_update(server, capsys):
+    """No stand-ins here: a server without any service or Docker must still accept a good update."""
+    server.offer(number=AGENT_VERSION, files={"collect": (AGENT / "collect.py").read_bytes(),
+                                              "act": (AGENT / "act.py").read_bytes()})
+    (server.lib / "programs.txt").write_text(listed(AGENT_VERSION - 1, server.old))
+    assert server.act.install_update() == 0, capsys.readouterr().out
+
+
 def test_only_the_update_may_be_large(server, monkeypatch, capsys):
     def ask(request):
         monkeypatch.setattr(server.act.sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(request).encode())))
@@ -304,7 +312,9 @@ def test_an_older_program_offers_the_update_as_its_fix(admin, three, signed, mon
 
     def fixes(host):
         found = admin.call("GET", f"/hosts/{host}").json()["problems"]
-        return [p.get("action") for p in found if "program" in p["text"]]
+        found = [p for p in found if "program" in p["text"]]
+        assert all(("Add server" in p["text"]) == (p.get("action") is None) for p in found), found
+        return [p.get("action") for p in found]
 
     assert fixes(1) == ["agent.update"]
     assert fixes(3) == [None]  # look only

@@ -251,8 +251,12 @@ def problems(h: Host, online: bool) -> list[dict[str, str]]:
         found.append(("info", "Fleet's program there is older and doesn't find everything. Connect this server again "
                       "with \"Add server\"", "program"))
     order = {"critical": 0, "warning": 1, "info": 2}
-    return [{"level": level, "text": t, "key": key} | fix_for(h, key)
-            for level, t, key in sorted(found, key=lambda x: order[x[0]])]
+    listed_ = [{"level": level, "text": t, "key": key} | fix_for(h, key)
+               for level, t, key in sorted(found, key=lambda x: order[x[0]])]
+    for p in listed_:
+        if p.get("action") == "agent.update":  # then "Add server" is not needed
+            p["text"] = "Fleet's program there is older. A newer one, signed by the owner, is ready"
+    return listed_
 
 
 def fix_for(h: Host, key: str) -> dict[str, str]:

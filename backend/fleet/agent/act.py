@@ -630,7 +630,7 @@ def replace_programs():
         for name in new:
             os.replace(f"{LIB}/{name}.new", f"{LIB}/{name}")
         if not (answers(LIB + "/collect", (["host"], b""), number)
-                and answers(LIB + "/act", ([], b'{"do": "services"}'), VERSION)):
+                and answers(LIB + "/act", ([], b'{"do": "hello"}'), VERSION)):
             raise Refused("The new program doesn't answer on this server, so the old one is back.")
     except BaseException:
         for name in new:
@@ -672,12 +672,13 @@ def main():
             raise Refused("This request is too large.")
         wanted = {"start": {"op", "action", "target"}, "follow": {"op", "offset"}, "logs": {"target"}, "apps": set(),
                   "view": {"name", "target", "lines"}, "services": set(),
-                  "container": {"target", "lines"}, "stage": {"manifest", "signature", "files"}}
+                  "container": {"target", "lines"}, "stage": {"manifest", "signature", "files"}, "hello": set()}
         if not isinstance(r, dict) or not isinstance(r.get("do"), str) or set(r) - {"do"} != wanted.get(r["do"], {""}):
             raise Refused("This request is not valid.")
         do = r.pop("do")
         answer = {"start": start, "follow": follow, "logs": logs, "apps": apps, "view": view,
-                  "services": services, "container": container_report, "stage": stage}[do](**r)
+                  "services": services, "container": container_report, "stage": stage,
+                  "hello": dict}[do](**r)
     except Busy as e:
         answer = {"error": str(e), "busy": True}
     except Refused as e:
