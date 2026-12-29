@@ -2,7 +2,7 @@
 
 One command center for all your self-hosted servers, in the browser on a computer or a phone. See them live, control them, and manage their apps for one customer or many.
 
-> **Version 0.5.** Windows servers, and discovery: Fleet finds what runs on your servers and tells you what changed. Servers that you connected with an older version keep working. [Connect them again](#already-connected-with-an-older-version) to get what is new.
+> **Version 0.6.** Separate customers, a command center with fixes and several actions at once, tested nightly backups, and updates by release. Servers that you connected with an older version keep working. [Connect them again](#already-connected-with-an-older-version) to get what is new.
 
 ![A server with its control buttons, apps and containers](docs/images/server.png)
 
@@ -31,17 +31,16 @@ One command center for all your self-hosted servers, in the browser on a compute
 
 ![The command center: one action, many servers](docs/images/command-center.png)
 
-## What's new in 0.5
+## What's new in 0.6
 
 | New | What it means for you |
 |---|---|
-| **Windows servers** | Connect them with one PowerShell command. See their state, control services and containers, restart them |
-| **Discovery** | Fleet tells you what is new, changed or gone on your servers, and which other devices it noticed |
-| **Integrations Center** | Fleet recognizes about 60 products. You approve a check, and Fleet tells you when one stops answering |
-| **Safe updates** | An update that fails goes back by itself, with its data. Backups from older versions can be restored |
-| **Better protection** | Changes of accounts, servers, alerts, tokens and discovery need a new one-time code. A connected server can't be pushed out by another one |
-| **Fewer wrong messages** | No false "container gone" any more. Full ZFS pools and containers that ran out of memory are shown as problems |
-| **From anywhere** | A guide for [Twingate](docs/TWINGATE.md), without an open port |
+| **Separate customers** | Each user sees only the customers that an admin chose for them |
+| **Command center** | Install and manage apps on several servers at once, see everything about a container, fix problems with one button |
+| **Nightly backups** | Each one is tested, and a copy can go to another machine |
+| **Updates by release** | `upgrade` installs the newest release, and `rollback` undoes it |
+| **Better protection** | The app can't change the audit log. The images it runs on are pinned |
+| **Reverse proxy** | Fleet can answer to a name of your own |
 
 Everything in detail, also what was not tested yet: [changelog](CHANGELOG.md). Known weak points and the next steps: [engineering review](docs/ENGINEERING-REVIEW.md).
 
@@ -291,8 +290,8 @@ Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 | F1, F2a | Installer, login, accounts, live view | Done |
 | F2b, F2c | Alerts by Telegram and ntfy, API tokens | Done. MCP comes later |
 | F3 | Control, app catalog, backups, command center, customers, services, command line | Done |
-| 0.5 | Windows servers, discovery, Integrations Center, safe updates | **This version** |
-| After 0.5 | Tested backup each night, copy on another machine | On `main` |
+| 0.5 | Windows servers, discovery, Integrations Center, safe updates | Done |
+| 0.6 | Customers kept apart, command center, nightly backups, releases | **This version** |
 | Next | Schedules for checks, a second lock between customers in the database | Planned |
 | F4 | SAFE TO UNPLUG and maintenance mode. Needs a test on real hardware | Planned |
 | F5, F6 | Proxmox, and a decision about a terminal | Planned |
