@@ -469,12 +469,17 @@ def approve(db: Session, item: Item, host: Host | None, port: int | None, by: st
 
 
 def follow(db: Session, h: Host) -> None:
-    """After a look at a server: pause checks of what is gone, and follow an app to its new port."""
+    """After a look at a server: pause checks of what can't be reached, and follow an app to its new port."""
     for i, item in db.execute(
         select(Integration, Item).join(Item, Item.id == Integration.item_id).where(Integration.host_id == h.id)
     ).all():
         if item.gone_at:
             i.health, i.note, i.failures = "gone", "It isn't on the server any more", 0
+            continue
+        # Published, but only for the server itself. A stopped app publishes nothing and is still checked.
+        published = [open_ for k, (_, open_) in ports_of(item.data.get("ports", "")).items() if k.endswith("/tcp")]
+        if item.kind == "container" and published and not any(published):
+            i.health, i.note, i.failures = "gone", "Only reachable on the server itself now", 0
             continue
         if i.health == "gone":
             i.health, i.note = "new", ""

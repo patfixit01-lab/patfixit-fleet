@@ -385,6 +385,29 @@ def test_what_is_removed_is_no_alarm_and_comes_back(admin, page, db):
     assert db.scalar(select(Integration.health)) == "ok"
 
 
+def test_an_app_that_became_local_only_is_no_alarm_and_comes_back(admin, page, db):
+    admin.call("POST", "/integrations", {"item_id": item(admin, "jellyfin")})
+    port = page.server_port
+    put(db, containers=[box("jellyfin", "jellyfin/jellyfin", "127.0.0.1:8097->8096/tcp")], services=[])
+    discovery.scan()
+    db.expire_all()
+    assert db.scalar(select(Integration.health)) == "gone" and discovery.to_check() == []
+    assert "server itself" in db.scalar(select(Integration.note))
+    assert not admin.call("GET", "/hosts/1").json()["problems"]
+    put(db, containers=[box("jellyfin", "jellyfin/jellyfin", f"0.0.0.0:{port}->8096/tcp")], services=[])
+    discovery.scan()
+    asyncio.run(discovery.check_all())
+    db.expire_all()
+    assert db.scalar(select(Integration.health)) == "ok"
+
+
+def test_an_app_that_stopped_is_still_checked(admin, page, db):
+    admin.call("POST", "/integrations", {"item_id": item(admin, "jellyfin")})
+    put(db, containers=[box("jellyfin", "jellyfin/jellyfin", "", state="exited")], services=[])
+    discovery.scan()
+    assert len(discovery.to_check()) == 1
+
+
 def test_policy_auto_takes_known_products_only_and_respects_a_no(admin, page, db):
     port = page.server_port
     put(
