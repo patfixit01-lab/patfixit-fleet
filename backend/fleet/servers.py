@@ -151,21 +151,20 @@ def cancel_join_codes(s: Admin, request: Request, db: Db) -> None:
 
 
 def joining(db: Session, address: str, host_key: str, customer_id: int | None) -> Host | None:
-    """The server that joins again, or None for a new one. Never one of another customer.
+    """The server that joins again, or None for a new one.
 
-    Several customers can have a server at this address. The customer of the join code says which one is meant,
-    and without one the SSH host key does.
+    Several customers can have a server at this address. A join code only ever takes over a record of its own
+    customer ("no customer" counts as one). The same SSH host key shows that it is the very same machine.
     """
     found = list(db.scalars(select(Host).where(Host.address == address).order_by(Host.id)))
-    if customer_id:  # also one without a customer, when it is this very machine
-        found = [h for h in found if h.customer_id == customer_id] or \
-                [h for h in found if h.customer_id is None and h.host_key == host_key]
-    if len(found) > 1:
-        found = [h for h in found if h.host_key == host_key]
-        if not found:
-            raise problem(409, "address_taken", f"Several customers have a server at {address}. Make the join code "
-                          "for its customer, on the Add server page.")
-    return found[0] if found else None
+    own = [h for h in found if h.customer_id == customer_id]
+    same = [h for h in found if h.host_key == host_key]
+    loose = [h for h in same if h.customer_id is None]  # at most one, as for any customer
+    mine = own or loose if customer_id else loose or same or own
+    if len(mine) > 1:  # the same key at several customers: copies of one machine
+        raise problem(409, "address_taken", f"Several customers have a server at {address}. Make the join code "
+                      "for its customer, on the Add server page.")
+    return mine[0] if mine else None
 
 
 @router.post("/join", status_code=201)

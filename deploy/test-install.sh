@@ -192,6 +192,17 @@ login() {  # the database user of the running app
     curl -fsS --max-time 10 --cacert /tmp/ca.crt "$url/readyz" > /dev/null || fail "Fleet doesn't answer"
     sql "SELECT string_agg(DISTINCT usename, ',') FROM pg_stat_activity WHERE datname = 'fleet' AND application_name <> 'psql'"
 }
+# The older version doesn't know a newer database: it gives up, and the running version stays, with its data.
+new=$(sql "SELECT version_num FROM alembic_version")
+older_head=$(find /tmp/previous/backend/migrations/versions -name '[0-9]*.py' -printf '%f\n' | sort | tail -1); older_head=${older_head%%_*}
+if [[ $older_head != "$new" ]]; then
+    refuses sudo /tmp/previous/install.sh install --yes
+    curl -fsS --max-time 10 --cacert /tmp/ca.crt "$url/readyz" > /dev/null || fail "Fleet doesn't answer"
+    [[ $(sql "SELECT version_num FROM alembic_version") == "$new" && $(sql "SELECT count(*) FROM users") == "$before" ]] ||
+        fail "the older version changed the database"
+    sudo ./install.sh install --yes > /dev/null
+    dc stop app; dc run --rm -T --no-deps migrate alembic downgrade "$older_head"  # as it was in that time
+fi
 sudo /tmp/previous/install.sh install --yes > /dev/null
 [[ $(login) == fleet ]] || fail "the test did not start from the old version"
 cp backend/fleet/main.py /tmp/main.py; echo 'raise RuntimeError("test")' >> backend/fleet/main.py

@@ -44,8 +44,8 @@ def test_each_customer_has_its_own(admin, add):
     assert add("Butcher", 1).status_code == 201
     approve_all(admin)
     assert rows(admin) == [("Bakery", "pi-0"), ("Butcher", "pi-1")]
-    assert add("", 2, name="x", sender="198.51.100.9").status_code == 409  # whose would it be?
-    assert rows(admin) == [("Bakery", "pi-0"), ("Butcher", "pi-1")]
+    assert add("", 2, name="x", sender="198.51.100.9").status_code == 201  # unknown: an entry of its own
+    assert rows(admin) == [("", "x"), ("Bakery", "pi-0"), ("Butcher", "pi-1")]
 
 
 def test_without_customers_it_is_as_before(admin, add):
@@ -169,3 +169,24 @@ def test_the_step_back_and_forth(admin, add, tables, db):
     command.downgrade(tables, "0006")
     command.upgrade(tables, "head")
     assert rows(admin) == [("Bakery", "pi-0")]
+
+
+def test_without_a_customer_a_code_never_takes_a_customers_server(admin, add):
+    add("Bakery", 0)  # the only one at this address
+    approve_all(admin)
+    assert add("", 1).status_code == 201  # another machine, the key says so
+    assert rows(admin) == [("", "pi-1"), ("Bakery", "pi-0")]
+
+
+def test_two_without_a_customer_cannot_share_a_device_place(admin, add, db):
+    add(key=0)
+    h = db.scalars(select(Host)).one()
+    for name in ("a", "b"):
+        item = Item(host_id=None, kind="device", name=name, data={}, ignored=False, first_seen=h.created_at,
+                    last_seen=h.created_at)
+        db.add(item)
+        db.flush()
+        db.add(Integration(item_id=item.id, host_id=None, name=name, address=AT, port=80, way="tcp", path="/",
+                           approved_by="boss", approved_at=h.created_at, health="new", note="", failures=0))
+    with pytest.raises(IntegrityError):
+        db.commit()

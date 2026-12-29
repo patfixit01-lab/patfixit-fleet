@@ -3,7 +3,7 @@
 ## Unreleased: the same address at two customers
 
 ### Changed
-- **The address of a server is unique for each customer,** no longer for all of them. Choose the customer on the Add server page. Fleet still needs a way to tell the two machines apart: [what that takes](README.md#two-customers-with-the-same-addresses).
+- **The address of a server is unique for each customer,** no longer for all of them. Choose the customer on the Add server page, also when you connect a customer's server again after installing it anew. Fleet still needs a way to tell the two machines apart: [what that takes](README.md#two-customers-with-the-same-addresses).
 
 ### Upgrade
 - The database changes, after a backup. Nothing changes for servers you have. `sudo ./install.sh rollback` goes back with the data from before the update.

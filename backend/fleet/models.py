@@ -109,7 +109,9 @@ class Host(Base):
     __tablename__ = "hosts"
     # One address for each customer. Servers without a customer count as one of them.
     __table_args__ = (
-        UniqueConstraint("customer_id", "address", name="uq_host_place", postgresql_nulls_not_distinct=True),)
+        UniqueConstraint("customer_id", "address", name="uq_host_place"),
+        Index("uq_host_place_loose", "address", unique=True, postgresql_where=text("customer_id IS NULL")),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(64))
     address: Mapped[str] = mapped_column(String(45))
@@ -167,8 +169,10 @@ class Change(Base):
 class Integration(Base):
     """An app or a device that an admin allowed Fleet to check. It holds no password."""
     __tablename__ = "integrations"
-    __table_args__ = (UniqueConstraint("host_id", "address", "port", name="uq_integration_place",
-                                       postgresql_nulls_not_distinct=True),)
+    __table_args__ = (
+        UniqueConstraint("host_id", "address", "port", name="uq_integration_place"),
+        Index("uq_integration_place_device", "address", "port", unique=True, postgresql_where=text("host_id IS NULL")),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     item_id: Mapped[int] = mapped_column(ForeignKey("inventory.id", ondelete="CASCADE"), unique=True)
     host_id: Mapped[int | None] = mapped_column(ForeignKey("hosts.id", ondelete="CASCADE"), index=True)
