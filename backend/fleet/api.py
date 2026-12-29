@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
-from . import __version__, audit, backups
+from . import __version__, audit, backups, certificate
 from .auth import (
     COOKIE,
     Admin,
@@ -346,7 +346,8 @@ def overview(c: Reader, db: Db) -> dict[str, Any]:
     else:
         numbers["waiting"] = None
     return {"version": __version__, "servers": numbers, "accounts_waiting": waiting,
-            "backup": backups.state(db) if c.role == "admin" else None}
+            "backup": backups.state(db) if c.role == "admin" else None,
+            "certificate": certificate.state() if c.role == "admin" else None}
 
 
 # --------------------------------------------------------------- Administration

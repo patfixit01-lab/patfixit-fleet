@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import audit, backups
+from . import audit, backups, certificate
 from .auth import Admin, Db, FreshAdmin, client_ip, now, problem
 from .db import get_engine
 from .models import Alert, Host, Setting
@@ -32,7 +32,8 @@ router = APIRouter(prefix="/api/v1")
 EVERY, STAYS = 30, timedelta(minutes=2)  # shorter problems, such as a restart, are not worth a message
 CONTEXT = "alerts"
 PING_EVERY, PING_TIMEOUT = 60, 10  # seconds
-TOLD, OWN = "backup_told", (0, "backup")  # a problem of Fleet itself belongs to no server
+OWN = 0  # a problem of Fleet itself belongs to no server
+TOLD = {"backup": "backup_told", "certificate": "certificate_told"}  # which of those were told
 
 
 class Channels(BaseModel):
@@ -162,11 +163,14 @@ def check() -> tuple[Channels, list[tuple[str, str, bool, list[tuple[int, str]],
             if over:
                 messages.append((f"OK again: {name}", "\n".join(f"Over: {a.text}" for a in over), False,
                                  [(h.id, a.key) for a in over], True))
-        backup = backups.state(db)["problem"]
-        if backup and not db.get(Setting, TOLD):
-            messages.append(("Problem: Fleet's backup", backup, True, [OWN], False))
-        elif not backup and db.get(Setting, TOLD) is not None:
-            messages.append(("OK again: Fleet's backup", "The last backup is good.", False, [OWN], True))
+        for key, title, found_now, ok in (
+                ("backup", "Fleet's backup", backups.state(db)["problem"], "The last backup is good."),
+                ("certificate", "Fleet's certificate", certificate.state()["problem"], "The certificate is good.")):
+            told = db.get(Setting, TOLD[key]) is not None
+            if found_now and not told:
+                messages.append((f"Problem: {title}", found_now, True, [(OWN, key)], False))
+            elif not found_now and told:
+                messages.append((f"OK again: {title}", ok, False, [(OWN, key)], True))
         db.commit()
     return channels, messages
 
@@ -174,10 +178,10 @@ def check() -> tuple[Channels, list[tuple[str, str, bool, list[tuple[int, str]],
 def mark_sent(keys: list[tuple[int, str]], over: bool) -> None:
     with Session(get_engine()) as db:
         for key in keys:
-            if key == OWN:
+            if key[0] == OWN:
                 if not over:
-                    db.merge(Setting(key=TOLD, value=True))
-                elif told := db.get(Setting, TOLD):
+                    db.merge(Setting(key=TOLD[key[1]], value=True))
+                elif told := db.get(Setting, TOLD[key[1]]):
                     db.delete(told)
                 continue
             a = db.get(Alert, key)

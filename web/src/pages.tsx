@@ -44,6 +44,7 @@ export function OverviewPage({ me }: { me: Me }) {
             tone={s.problems ? "bad" : ""} />
         </div>
       )}
+      {data?.certificate?.problem && <Notice>{data.certificate.problem}</Notice>}
       {data?.backup?.problem && <Notice>{`Fleet's own backup: ${data.backup.problem}`}</Notice>}
       {data?.backup && !data.backup.problem && <p><small>{!data.backup.on
         ? <>Fleet makes no backups by itself yet. On its server: <code>sudo ./install.sh schedule on</code></>
