@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: "OK again" is not lost
+
+### Fixed
+- **An "OK again" message was lost** when Telegram and ntfy could not be reached just then. It is now tried again until it arrives, like a "Problem" message.
+
 ## Unreleased: a database user for the app
 
 ### Changed
