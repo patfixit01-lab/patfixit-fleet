@@ -17,6 +17,8 @@ The [README](../README.md) has the short way. This page has the details.
 
 Running it again is safe. It then works as an update and makes a backup first.
 
+The images of Node, Python and PostgreSQL are pinned by digest in `deploy/Dockerfile` and `deploy/docker-compose.yml`. Security fixes for them arrive with an update of Fleet, not by themselves.
+
 **It never changes** the firewall, SSH, DNS, your router, or other containers and networks.
 
 ## Where things are

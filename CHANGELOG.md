@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: pinned images
+
+### Changed
+- The images that Fleet is built from and runs on (Node, Python, PostgreSQL) are **pinned by digest**, so every installation gets the same ones. Newer ones come with an update of Fleet. The first update after this restarts the database once; data stays.
+
 ## Unreleased: update with one command
 
 ### Added

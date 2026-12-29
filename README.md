@@ -278,6 +278,7 @@ More in [the installation guide](docs/UBUNTU-INSTALLATION.md#troubleshooting).
 - **With control switched on, whoever takes over Fleet can use that list on your servers,** including installing apps and switching servers off. Keep Fleet on your own network, and connect servers that only need watching as "Look only".
 - It checks the SSH host key of each server every time, and stops when it changed.
 - It never reads the environment variables of containers, because they hold passwords.
+- The images it is built from and runs on are pinned by digest. Newer ones arrive with updates of Fleet.
 
 Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 
