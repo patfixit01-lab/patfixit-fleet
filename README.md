@@ -278,6 +278,7 @@ More in [the installation guide](docs/UBUNTU-INSTALLATION.md#troubleshooting).
 - **With control switched on, whoever takes over Fleet can use that list on your servers,** including installing apps and switching servers off. Keep Fleet on your own network, and connect servers that only need watching as "Look only".
 - It checks the SSH host key of each server every time, and stops when it changed.
 - It never reads the environment variables of containers, because they hold passwords.
+- The app can add to the audit log but not change it: it logs in to the database with fewer rights than the owner.
 
 Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 
@@ -307,7 +308,7 @@ cd backend && FLEET_TEST_DATABASE_URL="postgresql+psycopg:///fleet_test" ../.ven
 cd ../web && npm ci && npm run build
 ```
 
-The tests empty that database. `deploy/test-install.sh` tests the installer on a throwaway machine.
+The tests empty that database, and need a database user that may create roles. `deploy/test-install.sh` tests the installer on a throwaway machine.
 
 Documents: [security and operations](docs/SECURITY-AND-OPERATIONS.md), [API](docs/API.md), [decisions](docs/DECISIONS.md), [what is tested](docs/DEVELOPMENT_STATUS.md), [review and next steps](docs/ENGINEERING-REVIEW.md), [roadmap](docs/IMPLEMENTATION_ROADMAP.md), [old plans](docs/archive/README.md).
 

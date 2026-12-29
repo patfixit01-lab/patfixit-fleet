@@ -13,7 +13,7 @@ BACKUPS=$DIR/backups
 LOG=/var/log/patfixit-fleet.log
 LAST=$DIR/last-update  # which commit and backup belong together, for rollback
 KEEP=$DIR/previous  # settings and certificates from before an update, only while it runs
-YES=false; ADDRESS=""; NAME=""; ANY_OS=false; DELETE_DATA=false; RESTORE=""
+OWNER_LOGIN=false; YES=false; ADDRESS=""; NAME=""; ANY_OS=false; DELETE_DATA=false; RESTORE=""
 STOPPED=false; WAS_RUNNING=false; OLD_VERSION=""; CHECK=false; LAST_BACKUP=""; SOURCE_BACK=""
 
 
@@ -37,7 +37,10 @@ run() {  # run WHAT COMMAND... -> output goes to the log; on failure its end is 
     fi
 }
 
-compose() { docker compose --env-file "$ENV_FILE" -f "$SRC/deploy/docker-compose.yml" "$@"; }
+compose() {
+    local more=(); [[ $OWNER_LOGIN == false ]] || more=(-f "$SRC/deploy/owner-login.yml")
+    docker compose --env-file "$ENV_FILE" -f "$SRC/deploy/docker-compose.yml" "${more[@]}" "$@"
+}
 fleet()   { compose exec -T app python -m fleet.cli "$@" </dev/null; }
 running() { [[ $'\n'$(compose ps --status running --services 2>/dev/null)$'\n' == *$'\n'"$1"$'\n'* ]]; }
 installed() { [[ -f $ENV_FILE ]]; }
@@ -150,9 +153,9 @@ random() { openssl rand -base64 32 | tr -d '\n'; }
 make_secrets() {
     install -d -m 700 "$DIR" "$SECRETS" "$BACKUPS"
     # The folder is for root only. The files inside must be readable for the container's own user.
-    local f; for f in db_password master_key; do
+    local f; for f in db_password app_db_password master_key; do
         [[ -s $SECRETS/$f ]] && continue
-        if [[ $f == db_password ]]; then openssl rand -hex 24 | tr -d '\n' > "$SECRETS/$f.new"; else random > "$SECRETS/$f.new"; fi
+        if [[ $f != master_key ]]; then openssl rand -hex 24 | tr -d '\n' > "$SECRETS/$f.new"; else random > "$SECRETS/$f.new"; fi
         [[ -s $SECRETS/$f.new ]] || die "Could not make a random secret"
         chmod 444 "$SECRETS/$f.new"; mv "$SECRETS/$f.new" "$SECRETS/$f"
     done
@@ -227,7 +230,11 @@ copy_db() { free_db && sql "CREATE DATABASE fleet_before TEMPLATE fleet"; }
 use_db() {  # use_db NEW OLD -> NEW becomes Fleet's database, and the present one gets the name OLD. Both or none
     free_db && sql "DROP DATABASE IF EXISTS $2" && sql "ALTER DATABASE fleet RENAME TO $2; ALTER DATABASE $1 RENAME TO fleet"
 }
-migrate() { compose run --rm -T --no-deps -e "FLEET_DB_NAME=$1" app alembic upgrade head </dev/null; }
+migrate() {  # migrate DATABASE. After a rollback, the folder can hold a version that has no 'migrate' service yet
+    local service=app
+    [[ $'\n'$(compose config --services 2>/dev/null)$'\n' != *$'\nmigrate\n'* ]] || service=migrate
+    compose run --rm -T --no-deps -e "FLEET_DB_NAME=$1" "$service" alembic upgrade head </dev/null
+}
 
 need_backup() {
     [[ -f $1 && -r $1 ]] || die "There is no backup $1. Nothing was changed. The newest ones here:
@@ -245,7 +252,7 @@ stage() {  # stage FILE -> the backup as database fleet_restore, brought up to t
     local out
     say "Reading the backup..."
     { sql "DROP DATABASE IF EXISTS fleet_restore" && sql "CREATE DATABASE fleet_restore TEMPLATE template0"; } || die "Can't make a database for the backup. See $LOG"
-    if ! compose exec -T db pg_restore -U fleet -d fleet_restore --no-owner --single-transaction --exit-on-error < "$1" >> "$LOG" 2>&1; then
+    if ! compose exec -T db pg_restore -U fleet -d fleet_restore --no-owner --no-privileges --single-transaction --exit-on-error < "$1" >> "$LOG" 2>&1; then
         sql "DROP DATABASE IF EXISTS fleet_restore" || true
         die "The backup can't be read. Fleet was not changed. See $LOG"
     fi
@@ -291,6 +298,10 @@ go_back() {
     [[ ! -e $KEEP/ca.crt ]] || cp -p "$KEEP/ca.crt" "$DIR/ca.crt"
     local f; for f in ca.key tls.crt tls.key; do [[ ! -e $KEEP/$f ]] || cp -p "$KEEP/$f" "$SECRETS/$f"; done
     docker tag patfixit-fleet:previous "patfixit-fleet:$OLD_VERSION" >> "$LOG" 2>&1
+    # An image from before the app had a user of its own needs the owner's login, also in the folder of today.
+    if [[ -f $SRC/deploy/owner-login.yml && $(docker image inspect -f '{{index .Config.Labels "fleet.db-user"}}' patfixit-fleet:previous 2>/dev/null) != app ]]; then
+        OWNER_LOGIN=true
+    fi
     if [[ $STOPPED == true ]]; then
         if has_db fleet_before; then use_db fleet_before fleet_failed || good=false; fi
         # With wrong data the old version would only do harm.

@@ -15,8 +15,11 @@ COPY --from=web /web/dist ./web
 # With a name: the SSH library refuses to work for a user without one.
 RUN useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin fleet
 USER fleet
+# install.sh looks for this: an image without it logs in to the database as its owner.
+LABEL fleet.db-user=app
 EXPOSE 7777
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=2s --retries=3 \
   CMD ["python", "-c", "import ssl,urllib.request as r; r.urlopen('https://127.0.0.1:7777/readyz', timeout=4, context=ssl._create_unverified_context())"]
 # No proxy headers: otherwise anyone could fake the address that limits and the audit log use.
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn fleet.main:app --host 0.0.0.0 --port 7777 --no-proxy-headers --no-server-header --no-access-log --ssl-certfile /run/secrets/tls_cert --ssl-keyfile /run/secrets/tls_key --timeout-graceful-shutdown 10"]
+CMD ["uvicorn", "fleet.main:app", "--host", "0.0.0.0", "--port", "7777", "--no-proxy-headers", "--no-server-header", "--no-access-log", \
+  "--ssl-certfile", "/run/secrets/tls_cert", "--ssl-keyfile", "/run/secrets/tls_key", "--timeout-graceful-shutdown", "10"]
