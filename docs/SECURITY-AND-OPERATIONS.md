@@ -52,6 +52,7 @@ The server has this list itself (`/usr/local/lib/patfixit-fleet/act`) and checks
 - **Output** can hold private things, so viewers don't see it. Fleet keeps it for 30 days. Who read container logs is in the audit log.
 - **API tokens** are stored as a hash, end after at most a year, and can never do what needs a code.
 - **Telegram and ntfy** get names of servers, customers and containers. Their tokens are encrypted with the master key.
+- **The ping** to your monitor carries no data of Fleet, only the address as you gave it. That address is encrypted with the master key, never shown again and never logged. It goes out only when the database answers. It doesn't prove that servers are still being read.
 
 ## The command line
 
