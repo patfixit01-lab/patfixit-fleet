@@ -33,7 +33,7 @@ def load(path):
 
 def get_engine():
     """The same file, from the same address and with the same hash as in join.sh."""
-    text = (FLEET / "servers.py").read_text()
+    text = (FLEET / "programs.py").read_text()
     commit, sha = (re.search(rf'^{n} = "(\w+)"', text, re.M).group(1) for n in ("ENGINE_COMMIT", "ENGINE_SHA"))
     url = f"https://raw.githubusercontent.com/patfixit01-lab/patfixit-homelab/{commit}/patfixit.sh"
     for tries in range(5):  # GitHub is busy now and then. join.sh tries again, too

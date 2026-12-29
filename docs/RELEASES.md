@@ -9,6 +9,8 @@ In a pull request of its own:
 1. Set the new number in `backend/fleet/__init__.py`, `backend/pyproject.toml`, `web/package.json` and `web/package-lock.json`.
 2. In `CHANGELOG.md`, merge the sections that are new since the last release into one, with the heading `## 0.6.0` (with your number) and `###` for Added, Changed, Fixed and so on. The heading has nothing but the number. A test checks that the numbers agree and the section is there.
 
+3. If `backend/fleet/agent/programs.txt` changed since the last release, the owner [signs it](SERVER-UPDATES.md#sign-before-a-release). Without a signature, the release offers no update of the server programs.
+
 The first release has to contain `upgrade` with release support. An older commit would bring back an installer that follows `main`.
 
 ## Make the release

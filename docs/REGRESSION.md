@@ -96,6 +96,7 @@ All of these are in `deploy/test-install.sh`, except where the cell is empty.
 |---|---|
 | `install`, and run again keeps address, port, data, accounts, certificates and volume | `test-install` |
 | A warning 60 days before the certificate ends, on the overview and as an alert | `test_certificate` |
+| Update of the server programs: only signed, never older, one server first, old one back on failure (never tried on a real server) | `test_server_updates` |
 | `status` shows the running commit and the last backup, `uninstall` keeps the data | `test-install` |
 | `logs` | |
 | `backup`, `restore`, also of an older version | `test-install` |

@@ -4,7 +4,7 @@ from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-AGENT_VERSION = 5  # of the program that join.sh puts on a server. Older ones keep working, but know less.
+AGENT_VERSION = 6  # of the program that join.sh puts on a server. Older ones keep working, but know less.
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+")
 
 

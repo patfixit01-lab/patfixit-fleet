@@ -70,6 +70,7 @@ function List({ admin }: { admin: boolean }) {
       <div className="row head"><h1>Servers</h1>{admin && <a className="button primary" href="#servers/add">Add server</a>}</div>
       <Notice>{error}</Notice>
       <WaitingHosts hosts={data?.filter((h) => h.status === "waiting") ?? []} reload={reload} />
+      {admin && <UpdatePrograms hosts={connected.filter((h) => h.problems.some((p) => p.action === "agent.update"))} />}
       {connected.length > 3 && <input type="search" aria-label="Search servers" placeholder="Name, customer or address" value={search}
         onChange={(e) => setSearch(e.target.value)} />}
       {groups.map(([customer, hosts]) => (
@@ -80,6 +81,28 @@ function List({ admin }: { admin: boolean }) {
       ))}
       {data && !connected.length && <p>No server is connected yet.</p>}
       {connected.length > 0 && !found.length && <p>Nothing found.</p>}
+    </>
+  );
+}
+
+function UpdatePrograms({ hosts }: { hosts: Host[] }) {
+  const [told, setTold] = useState<{ kind: "warn" | "bad"; text: string }>();
+  const update = async () => {
+    setTold(undefined);
+    try {
+      const answers = await adminApi<{ error?: string }[]>("POST", "/operations", { action: "agent.update", host_ids: hosts.map((h) => h.id) });
+      const refused = answers.filter((a) => a.error);
+      if (refused.length) setTold({ kind: "warn", text: `Not started on ${refused.length}: ${refused[0]!.error}` });
+      else location.hash = "#activity";
+    } catch (e) { setTold({ kind: "bad", text: message(e) }); }
+  };
+  if (!hosts.length) return null;
+  return (
+    <>
+      <Notice kind={told?.kind}>{told?.text}</Notice>
+      <p>Fleet's program is older on {hosts.length === 1 ? hosts[0]!.name : `${hosts.length} servers`}.{" "}
+        <button onClick={update}>Update it</button></p>
+      <p><small>One server after the other. Each checks your signature first, and a failure stops the rest.</small></p>
     </>
   );
 }

@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
-from . import audit, poller
+from . import audit, poller, programs
 from .auth import ROLES, Caller, Db, Reader, client_ip, now, own, own_host, problem
 from .catalog import DATABASES, HINTS, RELEASES
 from .db import get_engine
@@ -84,6 +84,9 @@ ACTIONS = {
     "system.update": Action("Install system updates", "", "admin", True,
                             "Updates the packages of the system. When Docker is one of them, all apps restart. The "
                             "server itself doesn't restart."),
+    "agent.update": Action("Update Fleet's program", "", "admin", True,
+                           "Puts the newer program that the owner signed on the server. The server checks the "
+                           "signature, one server after the other."),
     "host.diagnose": Action("Run a check-up", "", "operator", False, "Only looks. Nothing changes.",
                             ((1, "Found something, see the output"),)),
     "host.cleanup": Action("Clean up images", "", "admin", True,
@@ -96,7 +99,7 @@ ACTIONS = {
 }
 # The version of the program on the server that brought these. All others are there from the start.
 NEEDS = {"service.start": 2, "service.stop": 2} | dict.fromkeys(
-    ("app.share", "app.unshare", "apps.verify", "system.check", "system.update"), 4)
+    ("app.share", "app.unshare", "apps.verify", "system.check", "system.update"), 4) | {"agent.update": 6}
 # Windows servers have no patfixit.sh. The same list as in agent/act.ps1.
 WINDOWS = ("container.start", "container.stop", "container.restart", "service.start", "service.stop",
            "service.restart", "host.reboot", "host.poweroff")
@@ -104,11 +107,12 @@ ENDED = ("succeeded", "failed", "unknown")
 WAITS = "Waits until the actions before it are done"
 # Good for many servers at once. Restarting or switching off all of them by mistake would be too easy.
 SEVERAL = ("apps.check", "apps.backup", "apps.verify", "host.diagnose", "system.check", "apps.update", "system.update",
-           "host.cleanup")
+           "host.cleanup", "agent.update")
 # One request for several apps on several servers. Removing and opening to the network stay single.
 LIST = ("container.start", "container.stop", "container.restart", "app.deploy", "app.update")
 NEVER_WAIT = ("host.reboot", "host.poweroff")  # later, they would come as a surprise
-IN_TURN = ("apps.update", "system.update", "host.cleanup")  # one server after the other, and stop when one fails
+# One server after the other, and stop when one fails.
+IN_TURN = ("apps.update", "system.update", "host.cleanup", "agent.update")
 
 
 class NewOperation(BaseModel):
@@ -253,6 +257,15 @@ def verdict(action: str, code: int) -> dict[str, Any]:
     return {"status": "failed", "note": text_, "exit_code": code}
 
 
+async def begin(connection: Any, op: Operation) -> None:
+    if op.action == "agent.update":  # the server needs the files before it can start
+        files = programs.bundle()
+        if files is None:
+            raise Refusal("This version of Fleet has no signed server programs.")
+        await request(connection, do="stage", **files)
+    await request(connection, do="start", op=op.id, action=op.action, target=op.target)
+
+
 async def run(op_id: str) -> None:
     """From the start, or from where it was when Fleet itself was restarted."""
     loaded = await run_in_threadpool(load, op_id)
@@ -280,7 +293,7 @@ async def run(op_id: str) -> None:
                     if await run_in_threadpool(load, op_id) is None:  # cancelled in the same moment
                         return
                     sent = True
-                    await request(connection, do="start", op=op_id, action=op.action, target=op.target)
+                    await begin(connection, op)
                 try:
                     f = Follow.model_validate(await request(connection, do="follow", op=op_id, offset=offset))
                 except ValidationError as e:
@@ -290,7 +303,7 @@ async def run(op_id: str) -> None:
                     raise Trouble(str(e)) from e
                 if f.state == "missing":
                     # The connection was lost before the request arrived. The number makes a second try safe.
-                    await request(connection, do="start", op=op_id, action=op.action, target=op.target)
+                    await begin(connection, op)
                     continue
                 last_answer, offset = now(), f.offset
                 values: dict[str, Any] = {"offset": offset, "note": ""}
@@ -432,6 +445,8 @@ def controlled(db: Session, host_id: int, caller: Caller) -> Host:
 def suits(h: Host, action: str) -> None:
     if platform_of(h) == "windows" and action not in WINDOWS:
         raise problem(409, "not_on_windows", "This works on Linux servers only, not on Windows.")
+    if action == "agent.update" and programs.bundle() is None:
+        raise problem(409, "no_signature", "This version of Fleet has no signed server programs.")
 
 
 def newest(h: Host, version: int = 2) -> None:  # 2 brought services and the command line

@@ -148,6 +148,8 @@ The first numbers appear after a few seconds, and all its apps within a minute, 
 
 Update Fleet, then connect each server again with **Look and control**. That brings Fleet's new program to it. Its customer and history stay; a name you changed goes back to the host name.
 
+Linux servers with control, added again once after you [made your signing key](docs/SERVER-UPDATES.md), can later be updated from the **Servers** page with one approval.
+
 **To disconnect:** remove the server in Fleet, then run `sudo /usr/local/lib/patfixit-fleet/remove` on it.
 
 ## Step 6: Put it on your phone
