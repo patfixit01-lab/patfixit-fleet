@@ -197,8 +197,9 @@ Run them in `~/patfixit-fleet`:
 | `sudo ./install.sh backup` | Back up the database now |
 | `sudo ./install.sh restore FILE` | Put a backup back, also one from an older version. Backs up the current state first |
 | `sudo ./install.sh reset-user NAME` | New password when someone is locked out |
-| `sudo ./install.sh upgrade` | [Update](#update) to the newest version. Makes a backup first, and goes back by itself when it fails |
-| `sudo ./install.sh upgrade --check` | Only look whether there is a newer version |
+| `sudo ./install.sh upgrade` | [Update](#update) to the newest release. Makes a backup first, and goes back by itself when it fails |
+| `sudo ./install.sh upgrade --check` | Only look whether there is a newer one |
+| `sudo ./install.sh upgrade --main` | The newest version of `main` instead, which is not released yet |
 | `sudo ./install.sh rollback` | Undo the last update, with the data from before it |
 | `sudo ./install.sh install --hostname NAME` | Also answer to a name, for a [reverse proxy](docs/UBUNTU-INSTALLATION.md#behind-a-reverse-proxy) |
 | `sudo ./install.sh uninstall` | Remove Fleet, **keep** the data |
@@ -212,11 +213,11 @@ cd ~/patfixit-fleet
 sudo ./install.sh upgrade
 ```
 
-It shows what is new and asks first. Then it makes a backup, builds the new version while Fleet goes on, and restarts Fleet. Address, accounts, data and certificate stay. If the update fails, the version from before runs again with its data.
+It takes the newest [release](docs/RELEASES.md). As long as there is none, it takes the newest version of `main`. It shows what is new and asks first. Then it makes a backup, builds the new version while Fleet goes on, and restarts Fleet. Address, accounts, data and certificate stay. If the update fails, the version from before runs again with its data.
 
 Then:
 
-1. `sudo ./install.sh status` shows the version that runs, and whether it is healthy.
+1. `sudo ./install.sh status` shows the version and release that run, and whether Fleet is healthy.
 2. When the [changelog](CHANGELOG.md) says so, [connect your servers again](#already-connected-with-an-older-version).
 
 **"Unknown command: upgrade"?** Your version is from before this command. Update once like this, and use `upgrade` from then on:
@@ -309,7 +310,7 @@ cd ../web && npm ci && npm run build
 
 The tests empty that database. `deploy/test-install.sh` tests the installer on a throwaway machine.
 
-Documents: [security and operations](docs/SECURITY-AND-OPERATIONS.md), [API](docs/API.md), [decisions](docs/DECISIONS.md), [what is tested](docs/DEVELOPMENT_STATUS.md), [review and next steps](docs/ENGINEERING-REVIEW.md), [roadmap](docs/IMPLEMENTATION_ROADMAP.md), [old plans](docs/archive/README.md).
+Documents: [security and operations](docs/SECURITY-AND-OPERATIONS.md), [API](docs/API.md), [decisions](docs/DECISIONS.md), [releases](docs/RELEASES.md), [what is tested](docs/DEVELOPMENT_STATUS.md), [review and next steps](docs/ENGINEERING-REVIEW.md), [roadmap](docs/IMPLEMENTATION_ROADMAP.md), [old plans](docs/archive/README.md).
 
 | Repository | Role |
 |---|---|
