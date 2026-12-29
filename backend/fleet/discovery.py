@@ -224,13 +224,15 @@ def devices(db: Session, hosts: Iterable[Host], skip: set[str]) -> list[Change]:
     rows = {i.name: i for i in db.scalars(select(Item).where(Item.kind == "device"))}
     cards = db.execute(select(Item.data, Item.host_id).where(Item.kind == "interface")).all()
     own = {d["mac"]: host_id for d, host_id in cards if d.get("mac") and host_id is not None}
-    addresses = {a for d, _ in cards for a in d.get("addresses", [])}
     by_id = {h.id: h for h in db.scalars(select(Host))}
+    addresses = {(by_id[i].customer_id, a) for d, i in cards if i in by_id for a in d.get("addresses", [])}
     first = not rows
     seen: dict[str, tuple[str, str]] = {}
+    where: dict[str, int | None] = {}  # the customer of the server that saw it
     for h in hosts:
         for n in (h.containers or {}).get("neighbors") or []:
             seen.setdefault(n["mac"], (n["ip"], h.name))
+            where.setdefault(n["mac"], h.customer_id)
     for mac, (ip, by) in seen.items():
         if mac in own:
             h, row = by_id[own[mac]], None
@@ -252,7 +254,7 @@ def devices(db: Session, hosts: Iterable[Host], skip: set[str]) -> list[Change]:
                     )
                 )
             continue
-        if ip in addresses or mac.startswith("02:42:") or {mac, ip} & skip:
+        if (where[mac], ip) in addresses or mac.startswith("02:42:") or {mac, ip} & skip:
             continue
         old = rows.get(mac)
         if old is None:
@@ -358,7 +360,8 @@ def connections(db: Session, c: Caller) -> list[dict[str, Any]]:
     told = bool(channels.ntfy_url or (channels.telegram_token and channels.telegram_chat))
     out: list[dict[str, Any]] = []
     count: dict[tuple[int, str], int] = {}
-    places: dict[tuple[str, int], int] = {(i.address, i.port): i.item_id for i in active.values()}
+    whose = dict(db.execute(select(Host.id, Host.customer_id)).all())
+    places = {(whose.get(i.host_id or 0), i.address, i.port): i.item_id for i in active.values()}
     q = select(Item).where(Item.kind.in_(("container", "service")), own(c, Item.host_id)).order_by(Item.name)
     for item in db.scalars(q):
         i, h = active.get(item.id), hosts.get(item.host_id or 0)
@@ -374,7 +377,7 @@ def connections(db: Session, c: Caller) -> list[dict[str, Any]]:
         if product and not item.gone_at:
             count[h.id, product.key] = count.get((h.id, product.key), 0) + 1
         state = "installed" if i else "ignored" if item.ignored else "available" if at else "unsupported"
-        same = places.get((h.address, at[0])) if at else None
+        same = places.get((h.customer_id, h.address, at[0])) if at else None
         out.append(
             {
                 "item_id": item.id,
@@ -419,6 +422,15 @@ def address(host: str, port: int, way: str, path: str) -> str:
 
 
 # ------------------------------------------------------------------- Approving
+def taken(db: Session, host: Host | None, address: str, port: int) -> Integration | None:
+    """What is checked at this place already. Two customers can each have the same private address."""
+    q = select(Integration).where(Integration.address == address, Integration.port == port)
+    if host is not None:  # a device belongs to no customer, so it counts for all of them
+        q = q.outerjoin(Host, Host.id == Integration.host_id).where(
+            Integration.host_id.is_(None) | Host.customer_id.is_not_distinct_from(host.customer_id))
+    return db.scalar(q.limit(1))
+
+
 def approve(db: Session, item: Item, host: Host | None, port: int | None, by: str, ip: str) -> Integration:
     if host is not None:
         product = product_of(item.kind, item.name, item.data.get("image", ""))
@@ -434,13 +446,9 @@ def approve(db: Session, item: Item, host: Host | None, port: int | None, by: st
         if not ipaddress.ip_address(where).is_private:
             raise problem(409, "not_private", "Fleet only checks devices in your own network.")
         name = where
-    taken = db.scalar(
-        select(Integration).where(
-            (Integration.item_id == item.id) | ((Integration.address == where) & (Integration.port == port))
-        )
-    )
-    if taken:
-        raise problem(409, "duplicate", f"{taken.name} is checked at this address already.")
+    there = db.scalar(select(Integration).where(Integration.item_id == item.id)) or taken(db, host, where, port)
+    if there:
+        raise problem(409, "duplicate", f"{there.name} is checked at this address already.")
     i = Integration(
         item_id=item.id,
         host_id=item.host_id,
@@ -482,7 +490,7 @@ def follow(db: Session, h: Host) -> None:
         if (
             at
             and (h.address, at[0]) != (i.address, i.port)
-            and not db.scalar(select(Integration.id).where(Integration.address == h.address, Integration.port == at[0]))
+            and not taken(db, h, h.address, at[0])
         ):
             audit.write(db, "fleet", "local", "integration.move", f"{h.name}: {i.name}, port {i.port} -> {at[0]}")
             i.address, (i.port, i.way, i.path), i.health = h.address, at, "new"
@@ -490,7 +498,7 @@ def follow(db: Session, h: Host) -> None:
 
 def onboard(db: Session, h: Host, skip: set[str]) -> None:
     """Only with the policy 'auto', and only products that Fleet knows."""
-    taken = set(db.scalars(select(Integration.item_id)))
+    done = set(db.scalars(select(Integration.item_id)))
     for item in db.scalars(
         select(Item).where(
             Item.host_id == h.id,
@@ -500,12 +508,10 @@ def onboard(db: Session, h: Host, skip: set[str]) -> None:
         )
     ):
         product = product_of(item.kind, item.name, item.data.get("image", ""))
-        if item.id in taken or not product or item.name.lower() in skip or item.data.get("project") == "patfixit-fleet":
+        if item.id in done or not product or item.name.lower() in skip or item.data.get("project") == "patfixit-fleet":
             continue
         at = place(item, h.address, product)
-        if at and not db.scalar(
-            select(Integration.id).where(Integration.address == h.address, Integration.port == at[0])
-        ):
+        if at and not taken(db, h, h.address, at[0]):
             approve(db, item, h, None, "policy auto", "local")
 
 

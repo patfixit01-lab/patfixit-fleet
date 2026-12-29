@@ -102,13 +102,17 @@ class JoinCode(Base):
     code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     created_by: Mapped[str] = mapped_column(String(32))
     expires_at: Mapped[datetime] = mapped_column(Time)
+    customer_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id", ondelete="CASCADE"))
 
 
 class Host(Base):
     __tablename__ = "hosts"
+    # One address for each customer. Servers without a customer count as one of them.
+    __table_args__ = (
+        UniqueConstraint("customer_id", "address", name="uq_host_place", postgresql_nulls_not_distinct=True),)
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(64))
-    address: Mapped[str] = mapped_column(String(45), unique=True)
+    address: Mapped[str] = mapped_column(String(45))
     port: Mapped[int]
     host_key: Mapped[str] = mapped_column(Text)  # pinned: another key blocks the server
     private_key: Mapped[bytes] = mapped_column(LargeBinary)  # Fleet's own key for this server, encrypted
@@ -163,7 +167,8 @@ class Change(Base):
 class Integration(Base):
     """An app or a device that an admin allowed Fleet to check. It holds no password."""
     __tablename__ = "integrations"
-    __table_args__ = (UniqueConstraint("address", "port", name="uq_integration_place"),)
+    __table_args__ = (UniqueConstraint("host_id", "address", "port", name="uq_integration_place",
+                                       postgresql_nulls_not_distinct=True),)
     id: Mapped[int] = mapped_column(primary_key=True)
     item_id: Mapped[int] = mapped_column(ForeignKey("inventory.id", ondelete="CASCADE"), unique=True)
     host_id: Mapped[int | None] = mapped_column(ForeignKey("hosts.id", ondelete="CASCADE"), index=True)
