@@ -187,6 +187,12 @@ To stop new requests, untick "People on this network can request an account" und
 
 "Not known" means that the connection was lost and Fleet can't tell how it ended. Look on the server before you try again.
 
+## Two customers with the same addresses
+
+Many networks use addresses such as `192.168.1.10`. Fleet keeps one server per address **for each customer**, so choose the customer on the **Add server** page. A join code only ever takes over a server of its own customer. So when you connect a customer's server again after installing it anew, choose the customer; without it, you get a second entry instead.
+
+**That alone does not let Fleet reach both.** Fleet connects to the address that the server reports, and from Fleet's network one address leads to one machine only. If both report the same one, Fleet checks each machine's SSH key, stops talking to the one it can't reach, and says so. To reach both, give each server an address of its own as Fleet sees it: a VPN on the server, such as Tailscale or WireGuard, does that. Routing two identical networks with address translation in a router is not enough, because the server still reports its local address.
+
 ## Hear when Fleet is down
 
 Fleet can't send an alert when it is off. So it calls a monitor every minute, and the monitor tells you when the calls stop.

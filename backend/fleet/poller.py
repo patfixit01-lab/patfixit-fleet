@@ -150,7 +150,9 @@ def block(host_id: int, text: str) -> None:
         host = db.get(Host, host_id)
         if host is None or host.status != "active":
             return
-        host.status, host.error = "blocked", text
+        if db.scalar(select(Host.id).where(Host.address == host.address, Host.id != host.id).limit(1)):
+            text = f"{text} Another customer's server has the same address, and Fleet's network leads to only one."
+        host.status, host.error = "blocked", text[:300]
         audit.write(db, "fleet", "local", "host.blocked", f"{host.name} ({host.address}): SSH host key", "refused")
         db.commit()
 

@@ -66,6 +66,7 @@ class HostChange(BaseModel):
 
 class NewCode(BaseModel):
     control: bool = False
+    customer: str = Field(default="", max_length=60)  # whose server it will be
     platform: Literal["linux", "windows"] = "linux"
 
 
@@ -128,8 +129,10 @@ def windows_command(address: str, control: bool) -> str:
 def make_join_code(s: FreshAdmin, request: Request, db: Db, body: NewCode | None = None) -> dict[str, Any]:
     code, expires = new_code(), now() + timedelta(minutes=10)
     db.execute(delete(JoinCode).where(JoinCode.expires_at < now()))
-    db.add(JoinCode(code_hash=digest(normalize_code(code)), created_by=s.user.username, expires_at=expires))
-    audit.write(db, s.user.username, client_ip(request), "host.code")
+    customer = clean(body.customer) if body else ""
+    db.add(JoinCode(code_hash=digest(normalize_code(code)), created_by=s.user.username, expires_at=expires,
+                    customer_id=named(db, customer)))
+    audit.write(db, s.user.username, client_ip(request), "host.code", customer)
     db.commit()
     address = get_settings().allowed_hosts[0]
     command = (f"curl -fsSk --pinnedpubkey '{certificate_pin()}' https://{address}:7777/join.sh -o fleet-join.sh"
@@ -147,13 +150,30 @@ def cancel_join_codes(s: Admin, request: Request, db: Db) -> None:
     db.commit()
 
 
+def joining(db: Session, address: str, host_key: str, customer_id: int | None) -> Host | None:
+    """The server that joins again, or None for a new one.
+
+    Several customers can have a server at this address. A join code only ever takes over a record of its own
+    customer ("no customer" counts as one). The same SSH host key shows that it is the very same machine.
+    """
+    found = list(db.scalars(select(Host).where(Host.address == address).order_by(Host.id)))
+    own = [h for h in found if h.customer_id == customer_id]
+    same = [h for h in found if h.host_key == host_key]
+    loose = [h for h in same if h.customer_id is None]  # at most one, as for any customer
+    mine = own or loose if customer_id else loose or same or own
+    if len(mine) > 1:  # the same key at several customers: copies of one machine
+        raise problem(409, "address_taken", f"Several customers have a server at {address}. Make the join code "
+                      "for its customer, on the Add server page.")
+    return mine[0] if mine else None
+
+
 @router.post("/join", status_code=201)
 def join(body: Join, request: Request, db: Db) -> dict[str, str]:
     """Called by join.sh. The code allows one request to join, nothing more."""
     ip = client_ip(request)
     check_limit(db, "join", ip, "")
     code = db.execute(delete(JoinCode).where(JoinCode.code_hash == digest(normalize_code(body.code)))
-                      .returning(JoinCode.created_by, JoinCode.expires_at)).first()
+                      .returning(JoinCode.created_by, JoinCode.expires_at, JoinCode.customer_id)).first()
     if code is None or code.expires_at < now():
         count_attempt(db, "join", ip, "")
         audit.write(db, "server", ip, "host.join", result="refused")
@@ -167,7 +187,7 @@ def join(body: Join, request: Request, db: Db) -> dict[str, str]:
     except asyncssh.KeyImportError:
         raise problem(422, "bad_key", "This SSH host key can't be read.") from None
     db.execute(text("SELECT pg_advisory_xact_lock(7777004)"))
-    host = db.scalar(select(Host).where(Host.address == address))
+    host = joining(db, address, body.host_key, code.customer_id)
     if host is None and count_waiting(db) >= MAX_WAITING:
         raise problem(409, "too_many", "Too many servers are waiting for approval.")
     if host is None:
@@ -176,12 +196,15 @@ def join(body: Join, request: Request, db: Db) -> dict[str, str]:
     elif host.status != "waiting" and address not in (ip, get_settings().allowed_hosts[0]):
         # Fleet's own server is the exception: it is seen with an address of Docker.
         raise problem(409, "address_taken", f"{address} belongs to another server that is connected already. Remove "
-                      "that one in Fleet first.")
+                      "that one in Fleet first. If it is another customer's, choose that customer on the Add server "
+                      "page.")
     # Joining again always needs a new approval, also for a server that was approved before.
     key = asyncssh.generate_private_key("ssh-ed25519")
     host.name, host.port, host.host_key = name, body.port, body.host_key
     host.status, host.error, host.system, host.containers, host.seen_at = "waiting", "", None, None, None
     host.control = body.control
+    if code.customer_id:
+        host.customer_id = code.customer_id
     db.flush()
     host.private_key = encrypt(key.export_private_key().decode(), key_context(host.id))
     audit.write(db, "server", ip, "host.join",
@@ -421,7 +444,13 @@ def change(host_id: int, body: HostChange, s: Admin, request: Request, db: Db) -
     customer = h.customer if body.customer is None else clean(body.customer)
     if customer != h.customer:
         fresh_admin(s)  # this decides who sees the server
-        h.customer_id = named(db, customer)
+        db.execute(text("SELECT pg_advisory_xact_lock(7777004)"))  # as for joining
+        number = named(db, customer)
+        if db.scalar(select(Host.id).where(Host.address == h.address, Host.customer_id.is_not_distinct_from(number),
+                                           Host.id != h.id)):
+            raise problem(409, "address_taken",
+                          f"{customer or 'No customer'} has another server at {h.address} already.")
+        h.customer_id = number
     audit.write(db, s.user.username, client_ip(request), "host.change", f"{before} -> {h.name} [{customer}]")
     db.commit()
 
