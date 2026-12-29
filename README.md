@@ -197,11 +197,42 @@ Run them in `~/patfixit-fleet`:
 | `sudo ./install.sh backup` | Back up the database now |
 | `sudo ./install.sh restore FILE` | Put a backup back, also one from an older version. Backs up the current state first |
 | `sudo ./install.sh reset-user NAME` | New password when someone is locked out |
-| `git pull && sudo ./install.sh install` | Update. Makes a backup first, and goes back by itself when it fails |
+| `sudo ./install.sh upgrade` | [Update](#update) to the newest version. Makes a backup first, and goes back by itself when it fails |
+| `sudo ./install.sh upgrade --check` | Only look whether there is a newer version |
+| `sudo ./install.sh rollback` | Undo the last update, with the data from before it |
 | `sudo ./install.sh install --hostname NAME` | Also answer to a name, for a [reverse proxy](docs/UBUNTU-INSTALLATION.md#behind-a-reverse-proxy) |
 | `sudo ./install.sh uninstall` | Remove Fleet, **keep** the data |
 
 **Switch on nightly backups with a copy on another machine** ([how](docs/BACKUPS.md)), and keep `/opt/patfixit-fleet/secrets/master_key` in a different place. Without that key, a restored Fleet can't read the one-time code setups.
+
+## Update
+
+```bash
+cd ~/patfixit-fleet
+sudo ./install.sh upgrade
+```
+
+It shows what is new and asks first. Then it makes a backup, builds the new version while Fleet goes on, and restarts Fleet. Address, accounts, data and certificate stay. If the update fails, the version from before runs again with its data.
+
+Then:
+
+1. `sudo ./install.sh status` shows the version that runs, and whether it is healthy.
+2. When the [changelog](CHANGELOG.md) says so, [connect your servers again](#already-connected-with-an-older-version).
+
+**"Unknown command: upgrade"?** Your version is from before this command. Update once like this, and use `upgrade` from then on:
+
+```bash
+cd ~/patfixit-fleet
+git switch main && git pull --ff-only && sudo ./install.sh install
+```
+
+**Only if the new version gives you trouble,** go back. It is not a part of updating, and what changed in Fleet since the update is lost:
+
+```bash
+sudo ./install.sh rollback
+```
+
+It knows the version and the backup from before the last `upgrade`. More in [the installation guide](docs/UBUNTU-INSTALLATION.md#update).
 
 ## If something goes wrong
 
@@ -224,6 +255,8 @@ Run them in `~/patfixit-fleet`:
 | "Waits: Someone changes apps with patfixit.sh in a terminal" | It starts by itself when that is done |
 | "Another action is still running" | Restarting a server and switching it off never wait. Try again when the server has nothing to do |
 | The one-time code is always wrong | Check the clock: `timedatectl` on the server must say it is synchronized |
+| "Files in ... were changed" during an update | The message names them. `git stash` puts your changes aside, then run it again |
+| "There is no backup ..." | The message lists the newest ones. Use one of those names |
 | Installation failed | The last lines are on the screen, everything is in `/var/log/patfixit-fleet.log` |
 
 More in [the installation guide](docs/UBUNTU-INSTALLATION.md#troubleshooting).

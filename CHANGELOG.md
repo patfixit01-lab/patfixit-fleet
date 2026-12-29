@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: update with one command
+
+### Added
+- **`sudo ./install.sh upgrade`** gets the newest version, shows what is new, asks and installs it. `upgrade --check` only looks. [How to update](README.md#update), also the first time from a version without this command.
+- **`sudo ./install.sh rollback`** undoes the last update, with the data from before it. It knows the version and the backup by itself.
+- `status` shows the commit that runs, and says when the folder has another version.
+
+### Changed
+- A backup name that doesn't exist is refused before the first question, with a list of the newest backups.
+- The installation guide no longer mixes updating and going back, and no longer says that there is no schedule for backups.
+
 ## Unreleased: a hostname
 
 ### Added
