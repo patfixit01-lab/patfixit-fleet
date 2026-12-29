@@ -105,13 +105,19 @@ COLLECT
         cat > "$LIB/act.new" <<'ACT'
 @ACT@
 ACT
+        # What a later update is checked against. The key is empty when this Fleet has no signed programs.
+        cat > "$LIB/programs.txt" <<'PROGRAMS'
+@PROGRAMS@
+PROGRAMS
+        printf '%s\n' '@RELEASE_KEY@' > "$LIB/release.pub"
+        chmod 644 "$LIB/programs.txt" "$LIB/release.pub"
         install -o root -g root -m 755 "$work/patfixit.sh" "$LIB/patfixit.sh"
         OWNER=$OWNER DATA_HOME=$DATA_HOME python3 -c '
 import json, os
 print(json.dumps({"user": os.environ["OWNER"], "home": os.environ["DATA_HOME"]}))' > "$LIB/engine.json"
         chmod 644 "$LIB/engine.json"
     else
-        rm -f "$LIB/act" "$LIB/patfixit.sh" "$LIB/engine.json"
+        rm -f "$LIB/act" "$LIB/patfixit.sh" "$LIB/engine.json" "$LIB/programs.txt" "$LIB/release.pub"
     fi
     cat > "$LIB/gate.new" <<GATE
 #!/bin/sh

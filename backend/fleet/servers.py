@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Text, cast, delete, func, or_, select, text
 from sqlalchemy.orm import Session, lazyload
 
-from . import audit
+from . import audit, programs
 from .auth import (
     ROLES,
     Admin,
@@ -40,6 +40,7 @@ from .config import get_settings
 from .customers import named
 from .models import Host, JoinCode, Metric, Setting
 from .poller import OFFLINE_AFTER, key_context, look_again, try_now
+from .programs import ENGINE_SHA, ENGINE_URL
 from .reports import AGENT_VERSION, clean
 from .security import digest, encrypt, new_code, normalize_code
 
@@ -47,10 +48,6 @@ router = APIRouter(prefix="/api/v1")
 public = APIRouter()
 AGENT = Path(__file__).parent / "agent"
 MAX_WAITING = 20
-# The version of patfixit.sh that Fleet is tested with. Servers download exactly this file, or nothing.
-ENGINE_COMMIT = "015a5830e2aeaf047ef886dcbdc9840deeea09cf"
-ENGINE_SHA = "f0abf6f03c8fb12c37afbfae321972e91aaca9226ba2d4a28d10681fd4bd853c"
-ENGINE_URL = f"https://raw.githubusercontent.com/patfixit01-lab/patfixit-homelab/{ENGINE_COMMIT}/patfixit.sh"
 
 
 class Join(BaseModel):
@@ -99,6 +96,7 @@ def join_script() -> PlainTextResponse:
     """Holds no secret. It carries the pin of this server's certificate, so nobody can answer in Fleet's place."""
     script = (AGENT / "join.sh").read_text().replace("@ADDRESS@", get_settings().allowed_hosts[0])
     script = script.replace("@PIN@", certificate_pin()).replace("@ENGINE_URL@", ENGINE_URL)
+    script = script.replace("@RELEASE_KEY@", programs.public_key()).replace("@PROGRAMS@", programs.manifest().rstrip())
     script = script.replace("@ENGINE_SHA@", ENGINE_SHA).replace("@ACT@", (AGENT / "act.py").read_text().rstrip())
     return PlainTextResponse(script.replace("@COLLECT@", (AGENT / "collect.py").read_text().rstrip()))
 
@@ -263,6 +261,9 @@ def fix_for(h: Host, key: str) -> dict[str, str]:
         return {}
     kind, _, name = key.partition(" ")
     windows = platform_of(h) == "windows"
+    if kind == "program":  # from number 6 on a server can check a signed update
+        can = not windows and agent_of(h) >= 6 and programs.bundle() is not None
+        return {"action": "agent.update", "target": ""} if can else {}
     boxes = {c["name"]: c for c in (h.containers or {}).get("containers", [])}
     if kind == "integration":  # an app that doesn't answer: its container, when it has one here
         name = next((i.name for i in h.integrations if str(i.id) == name), "")
