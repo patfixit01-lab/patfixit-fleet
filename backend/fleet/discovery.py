@@ -485,10 +485,12 @@ def follow(db: Session, h: Host) -> None:
             i.health, i.note, i.failures = "gone", "It isn't on the server any more", 0
             continue
         # Published, but only for the server itself. A stopped app publishes nothing and is still checked.
-        published = [open_ for k, (_, open_) in ports_of(item.data.get("ports", "")).items() if k.endswith("/tcp")]
-        if item.kind == "container" and published and not any(published):
-            i.health, i.note, i.failures = "gone", "Only reachable on the server itself now", 0
-            continue
+        # Only a container's ports are text. A service has a list of numbers.
+        if item.kind == "container":
+            published = [open_ for k, (_, open_) in ports_of(item.data.get("ports", "")).items() if k.endswith("/tcp")]
+            if published and not any(published):
+                i.health, i.note, i.failures = "gone", "Only reachable on the server itself now", 0
+                continue
         if i.health == "gone":
             i.health, i.note = "new", ""
         at = place(item, h.address, product_of(item.kind, item.name, item.data.get("image", "")))

@@ -408,6 +408,24 @@ def test_an_app_that_stopped_is_still_checked(admin, page, db):
     assert len(discovery.to_check()) == 1
 
 
+def test_a_followed_service_keeps_being_followed(admin, page, db):
+    """A service lists its ports as numbers, a container as text."""
+    port = page.server_port
+
+    def nginx(at):
+        put(db, containers=[], services=[{"name": "nginx.service", "description": "web", "ports": [at]}])
+        discovery.scan()
+
+    nginx(9)
+    assert admin.call("POST", "/integrations", {"item_id": item(admin, "nginx.service")}).status_code < 300
+    nginx(port)
+    db.expire_all()
+    assert db.scalar(select(Integration.port)) == port
+    asyncio.run(discovery.check_all())
+    db.expire_all()
+    assert db.scalar(select(Integration.health)) == "ok"
+
+
 def test_policy_auto_takes_known_products_only_and_respects_a_no(admin, page, db):
     port = page.server_port
     put(
