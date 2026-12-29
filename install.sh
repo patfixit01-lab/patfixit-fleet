@@ -68,7 +68,7 @@ release_tag() {  # the highest of the release tags on stdin, such as v0.6.0. Not
     grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sort -V | tail -n 1 || true
 }
 release_of() {  # release_of COMMIT -> its release, when the folder knows one
-    from_git && [[ -n $1 ]] && src_git tag --points-at "$1" 2>/dev/null | release_tag || true
+    if from_git && [[ -n $1 ]]; then src_git tag --points-at "$1" 2>/dev/null | release_tag || true; fi
 }
 need_clean_source() {
     from_git || die "$SRC was not made with git clone, so this can't be done here. See docs/UBUNTU-INSTALLATION.md"
