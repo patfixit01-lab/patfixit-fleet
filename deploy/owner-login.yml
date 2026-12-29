@@ -1,0 +1,7 @@
+# Added by install.sh when it goes back to an image from before the app had a database user of its own.
+services:
+  app:
+    environment:
+      FLEET_DB_USER: fleet
+      FLEET_DB_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]

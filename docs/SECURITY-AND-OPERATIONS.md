@@ -7,7 +7,7 @@ What is built today.
 | Part | Can | Can't |
 |---|---|---|
 | Browser | Use the API with a session | See secrets, or run commands |
-| App container | Read its database and 4 secret files | Write to its own files, use Docker, become root |
+| App container | Read and write its data, read 4 secret files. It can only add to the audit log | Write to its own files, use Docker, become root |
 | Fleet's SSH key, look only | Start one program with two fixed words, from Fleet's address | Open a shell, forward ports, send parameters, change anything |
 | Fleet's SSH key, with control | Also run [the actions](#the-actions) as root | Send a command, an option or a path. Open a shell |
 | User `patfixit-fleet` on a server | Start those programs with `sudo` | Use `sudo` for anything else, or change its key file or the programs |
@@ -25,7 +25,7 @@ What is built today.
 - **Other websites:** strict cookie, CSRF token, origin check, and a content policy that allows scripts from Fleet only.
 - **Servers:** each has a key of its own, encrypted with the master key. The host key comes with the join code over a pinned connection, is approved by an admin, and is checked at each connection. A changed one blocks the server.
 - **Data from servers** is untrusted: limited in size and time, checked field by field, control characters removed, shown as plain text.
-- **Audit log:** a database trigger refuses changes, and each entry holds the hash of the one before it. `install.sh status` checks the chain.
+- **Audit log:** the app logs in to PostgreSQL as `fleet_app`, which may only read and add entries and can't change tables. A database trigger refuses changes as well, and each entry holds the hash of the one before it. `install.sh status` checks the chain.
 
 ## The actions
 
