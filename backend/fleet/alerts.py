@@ -86,8 +86,11 @@ def send(c: Channels, title: str, text: str, urgent: bool) -> list[str]:
 
 
 # ---------------------------------------------------------------------- Watching
-def check() -> tuple[Channels, list[tuple[str, str, bool, list[tuple[int, str]]]]]:
-    """Compares the problems of now with the known ones. Returns the messages to send."""
+def check() -> tuple[Channels, list[tuple[str, str, bool, list[tuple[int, str]], bool]]]:
+    """Compares the problems of now with the known ones. Returns the messages to send.
+
+    The last part of a message says that it ends a problem. What is over stays known until that message arrived.
+    """
     messages = []
     with Session(get_engine()) as db:
         channels, at = load(db), now()
@@ -110,33 +113,39 @@ def check() -> tuple[Channels, list[tuple[str, str, bool, list[tuple[int, str]]]
                     begun.append(a)
             for key, gone in old.items():
                 if key not in found and not hidden:
-                    if gone.sent_at is not None:
-                        over.append(gone.text)
-                    db.delete(gone)
+                    if gone.sent_at is None:
+                        db.delete(gone)
+                    else:
+                        over.append(gone)
             name = f"{h.name} ({h.customer})" if h.customer else h.name
             if begun:
                 messages.append((f"Problem: {name}", "\n".join(a.text for a in begun),
-                                 any(a.level == "critical" for a in begun), [(h.id, a.key) for a in begun]))
+                                 any(a.level == "critical" for a in begun), [(h.id, a.key) for a in begun], False))
             if over:
-                messages.append((f"OK again: {name}", "\n".join(f"Over: {t}" for t in over), False, []))
+                messages.append((f"OK again: {name}", "\n".join(f"Over: {a.text}" for a in over), False,
+                                 [(h.id, a.key) for a in over], True))
         backup = backups.state(db)["problem"]
         if backup and not db.get(Setting, TOLD):
-            messages.append(("Problem: Fleet's backup", backup, True, [OWN]))
-        elif not backup and (told := db.get(Setting, TOLD)):
-            messages.append(("OK again: Fleet's backup", "The last backup is good.", False, []))
-            db.delete(told)
+            messages.append(("Problem: Fleet's backup", backup, True, [OWN], False))
+        elif not backup and db.get(Setting, TOLD) is not None:
+            messages.append(("OK again: Fleet's backup", "The last backup is good.", False, [OWN], True))
         db.commit()
     return channels, messages
 
 
-def mark_sent(keys: list[tuple[int, str]]) -> None:
+def mark_sent(keys: list[tuple[int, str]], over: bool) -> None:
     with Session(get_engine()) as db:
         for key in keys:
             if key == OWN:
-                db.merge(Setting(key=TOLD, value=True))
+                if not over:
+                    db.merge(Setting(key=TOLD, value=True))
+                elif told := db.get(Setting, TOLD):
+                    db.delete(told)
                 continue
             a = db.get(Alert, key)
-            if a:
+            if a and over:
+                db.delete(a)
+            elif a:
                 a.sent_at = now()
         db.commit()
 
@@ -144,14 +153,17 @@ def mark_sent(keys: list[tuple[int, str]]) -> None:
 def once() -> None:
     channels, messages = check()
     if not (channels.ntfy_url or (channels.telegram_token and channels.telegram_chat)):
+        for *_, keys, over in messages:
+            if over:  # nobody to tell. Don't keep it, or it would arrive when a channel is set up again
+                mark_sent(keys, over)
         return
-    for title, text, urgent, keys in messages:
+    for title, text, urgent, keys, over in messages:
         bad = send(channels, title, text, urgent)
         for b in bad:
             log.warning("alert not sent: %s", b)
         count = bool(channels.ntfy_url) + bool(channels.telegram_token and channels.telegram_chat)
         if len(bad) < count:  # otherwise it is tried again next time
-            mark_sent(keys)
+            mark_sent(keys, over)
 
 
 async def supervise() -> None:

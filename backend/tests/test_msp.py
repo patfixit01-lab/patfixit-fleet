@@ -149,6 +149,72 @@ def test_failed_sending_is_tried_again(admin, three, inbox, db):
     assert len(got) == 2
 
 
+def told_about_memory(admin, url, db):
+    admin.call("PATCH", "/alert-channels", {"ntfy_url": url})
+    state(db, memory=93)
+    alerts.once()
+    older(db)
+    alerts.once()
+
+
+def test_failed_ok_again_is_tried_again(admin, three, inbox, db):
+    got, url, h = inbox
+    told_about_memory(admin, url, db)
+    state(db)
+    h.status = 500
+    alerts.once()
+    h.status = 200
+    alerts.once()
+    alerts.once()
+    assert [g[1]["Title"].split(":")[0] for g in got] == ["Problem", "OK again", "OK again"]
+    db.expire_all()
+    assert not list(db.scalars(select(Alert)))
+
+
+def test_problem_that_returns_before_ok_again_arrived(admin, three, inbox, db):
+    got, url, h = inbox
+    told_about_memory(admin, url, db)
+    state(db)
+    h.status = 500
+    alerts.once()
+    h.status = 200
+    state(db, memory=93)  # back again: the last message that arrived still says so
+    alerts.once()
+    older(db)
+    alerts.once()
+    assert len(got) == 2
+    state(db)
+    alerts.once()
+    assert len(got) == 3 and got[2][1]["Title"].startswith("OK again")
+
+
+def test_failed_ok_again_for_the_backup_is_tried_again(admin, inbox, db, monkeypatch):
+    got, url, h = inbox
+    admin.call("PATCH", "/alert-channels", {"ntfy_url": url})
+    backup = {"problem": "The last backup failed."}
+    monkeypatch.setattr(alerts.backups, "state", lambda db: backup)
+    alerts.once()
+    backup["problem"] = ""
+    h.status = 500
+    alerts.once()
+    h.status = 200
+    alerts.once()
+    alerts.once()
+    assert [g[1]["Title"].split(":")[0] for g in got] == ["Problem", "OK again", "OK again"]
+
+
+def test_no_late_ok_again_without_a_channel(admin, three, inbox, db):
+    got, url, _ = inbox
+    told_about_memory(admin, url, db)
+    admin.call("PATCH", "/alert-channels", {"ntfy_url": ""})
+    state(db)
+    alerts.once()
+    admin.call("PATCH", "/alert-channels", {"ntfy_url": url})
+    alerts.once()
+    db.expire_all()
+    assert len(got) == 1 and not list(db.scalars(select(Alert)))
+
+
 def test_channel_secrets_stay_secret(admin, three, add_user, db, monkeypatch):
     token = "123456789:" + "A" * 35
     r = admin.call("PATCH", "/alert-channels", {"telegram_token": token, "telegram_chat": "-100123"})
