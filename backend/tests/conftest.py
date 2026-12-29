@@ -20,7 +20,7 @@ os.environ |= {"FLEET_APP_DB_PASSWORD_FILE": str(app_password),
                "FLEET_TLS_CERT_FILE": str(key.with_suffix(".crt"))}
 
 subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj",
-                "/CN=test", "-keyout", "/dev/null", "-out", str(key.with_suffix(".crt"))],
+                "/CN=test", "-days", "800", "-keyout", "/dev/null", "-out", str(key.with_suffix(".crt"))],
                check=True, capture_output=True)
 
 import pyotp  # noqa: E402

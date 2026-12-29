@@ -8,6 +8,7 @@ export interface User {
 export interface Overview {
   version: string; accounts_waiting: number | null;
   backup: { on: boolean; problem: string | null; good_at: string | null; copied: boolean } | null;  // null: not an admin
+  certificate: { ends_at: string | null; problem: string | null } | null;
   servers: { total: number; online: number; containers_running: number | null; containers_total: number | null;
     problems: number | null; waiting: number | null };
 }
