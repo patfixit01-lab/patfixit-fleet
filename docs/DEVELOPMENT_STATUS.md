@@ -1,6 +1,6 @@
 # Development status
 
-Last change: 27 December 2026, version 0.5.
+Last change: 29 December 2026, version 0.6.
 
 ## What works
 

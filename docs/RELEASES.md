@@ -7,7 +7,7 @@ A release is a tag on `main` such as `v0.6.0`, with notes. `sudo ./install.sh up
 In a pull request of its own:
 
 1. Set the new number in `backend/fleet/__init__.py`, `backend/pyproject.toml`, `web/package.json` and `web/package-lock.json`.
-2. In `CHANGELOG.md`, put the sections that are new since the last release under one heading `## 0.6.0` (with your number), and make their headings `###`. The heading has nothing but the number.
+2. In `CHANGELOG.md`, merge the sections that are new since the last release into one, with the heading `## 0.6.0` (with your number) and `###` for Added, Changed, Fixed and so on. The heading has nothing but the number. A test checks that the numbers agree and the section is there.
 
 The first release has to contain `upgrade` with release support. An older commit would bring back an installer that follows `main`.
 
