@@ -91,6 +91,17 @@ sudo ./install.sh install --yes | tee /tmp/again.txt
 (( $(sudo find $DIR/backups -name '*.dump' | wc -l) == backups + 1 )) || fail "no backup before the update"
 grep -q "Setup code" /tmp/again.txt && fail "a setup code although there is an admin"
 
+step "An installation from before the images were pinned gets the pinned database image, and keeps its data"
+dbimage() { sudo docker inspect -f '{{.Config.Image}}' patfixit-fleet-db-1; }
+cp deploy/docker-compose.yml /tmp/compose.yml
+sed -i 's/\(image: postgres:17-alpine\)@sha256:[0-9a-f]*/\1/' deploy/docker-compose.yml
+sudo ./install.sh install --yes > /dev/null
+[[ $(dbimage) == postgres:17-alpine ]] || fail "the test did not start from the old image"
+cp /tmp/compose.yml deploy/docker-compose.yml
+sudo ./install.sh install --yes > /dev/null
+[[ $(dbimage) == *@sha256:* ]] || fail "the database does not run the pinned image"
+[[ $(sql "SELECT count(*) FROM users") == "$before" && $(sums) == "$old" ]] || fail "accounts or keys changed"
+
 step "A hostname for a reverse proxy: updates keep it, none removes it"
 answer() { curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --cacert /tmp/ca.crt -H "Host: $1" "$url/readyz"; }
 [[ $(answer fleet.example.com) == 421 ]] || fail "answers to a name nobody chose"

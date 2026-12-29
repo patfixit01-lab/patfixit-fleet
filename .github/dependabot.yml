@@ -1,0 +1,19 @@
+# Proposes newer base images as pull requests. CI installs each one before anyone merges it.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule: { interval: weekly }
+    ignore:
+      # requirements.lock is made for this Python version, and the web build for this Node version.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule: { interval: weekly }
+    ignore:
+      # A new major version of PostgreSQL can't read the database of the old one.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]

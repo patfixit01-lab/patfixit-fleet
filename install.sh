@@ -359,6 +359,8 @@ cmd_install() {
     make_secrets; make_cert; write_env
     run "Checking the configuration" compose config --quiet
     run "Building Fleet (a few minutes the first time)" compose build --pull
+    # Now, while Fleet goes on: a failure later would stop Fleet, and going back needs this image too.
+    run "Getting the database image" compose pull db
     if [[ $data == true ]]; then
         if [[ -n $RESTORE ]]; then
             stage "$RESTORE"; stop_app; run "Using the backup" use_db fleet_restore fleet_before
