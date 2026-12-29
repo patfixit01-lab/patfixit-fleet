@@ -210,6 +210,18 @@ curl -fsS --max-time 10 --cacert /tmp/ca.crt "$url/readyz"; echo
 sudo /tmp/fleet/install.sh upgrade --yes > /dev/null
 [[ $(runs) == "$second" ]] || fail "no upgrade after a rollback"
 
+step "A release: upgrade installs it and not what came after it, and rollback goes back"
+echo "# released" >> /tmp/fleet/backend/fleet/__init__.py; up commit -qam third; third=$(up rev-parse HEAD)
+echo "# not released" >> /tmp/fleet/backend/fleet/__init__.py; up commit -qam fourth
+up tag v9.9.9 "$third"; up push -q origin main v9.9.9
+sudo /tmp/fleet/install.sh upgrade --yes > /dev/null
+[[ $(runs) == "$third" && $(up rev-parse HEAD) == "$third" ]] || fail "the release was not installed"
+[[ $(sudo /tmp/fleet/install.sh status) == *"release v9.9.9"* ]] || fail "status doesn't show the release"
+sudo /tmp/fleet/install.sh rollback --yes > /dev/null
+[[ $(runs) == "$second" ]] || fail "no rollback from a release"
+sudo /tmp/fleet/install.sh upgrade --yes > /dev/null
+[[ $(runs) == "$third" ]] || fail "no upgrade to the release after a rollback"
+
 step "A backup each night, tested, with a copy on another machine"
 me=$(id -un); mkdir -p ~/.ssh; chmod 700 ~/.ssh
 refuses sudo ./install.sh backup-target --yes 'x;id@host'

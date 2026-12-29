@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: releases
+
+### Changed
+- **`sudo ./install.sh upgrade` installs the newest release,** not the newest commit of `main`. While there is no release, it takes `main` as before. It never goes back to something older by itself. [How releases work](docs/RELEASES.md)
+- `status` names the release that runs.
+
+### Added
+- **`sudo ./install.sh upgrade --main`** takes the newest version of `main`, also after a release.
+
 ## Unreleased: update with one command
 
 ### Added
