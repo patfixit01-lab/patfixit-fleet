@@ -23,7 +23,7 @@ One command center for all your self-hosted servers, in the browser on a compute
 | **Servers** | Back up and test the backup, check for and install system updates, run a check-up, clean up images, restart failed services, restart, switch off |
 | **Command center** | Tabs: Apps, Install apps, Manage servers, Command line, Many servers, Discovery. On many servers, updates go one server at a time and stop when one fails |
 | **Customers** | Group servers by customer, search, select a whole customer. Each user sees only the customers that an admin chose for them |
-| **Alerts** | Telegram and ntfy: when a problem stays, and when it is over |
+| **Alerts** | Telegram and ntfy: when a problem stays, and when it is over. A ping to Uptime Kuma, so that you also hear when [Fleet itself is down](#hear-when-fleet-is-down) |
 | **API** | Tokens for your own scripts, read-only or with everyday actions. See [the API](docs/API.md) |
 | **People** | Password with one-time code, sign-up with approval, three roles, activity list and audit log |
 
@@ -66,7 +66,7 @@ flowchart LR
 5. **Noticing:** every 5 minutes Fleet compares the reports with what was there before. It doesn't scan your network.
 6. **Telling you:** a problem that stays for 2 minutes sends an alert, and another message says when it is over.
 
-**When Fleet is off, your servers and apps go on as before.** Only the dashboard and its alerts are missing.
+**When Fleet is off, your servers and apps go on as before.** Only the dashboard and its alerts are missing. A monitor outside Fleet can [tell you](#hear-when-fleet-is-down).
 
 ## Step 1: Prepare a server
 
@@ -183,6 +183,16 @@ To stop new requests, untick "People on this network can request an account" und
 5. **Alerts:** open **Settings**, fill in Telegram or ntfy, and press **Send a test**.
 
 "Not known" means that the connection was lost and Fleet can't tell how it ended. Look on the server before you try again.
+
+## Hear when Fleet is down
+
+Fleet can't send an alert when it is off. So it calls a monitor every minute, and the monitor tells you when the calls stop.
+
+1. In [Uptime Kuma](https://github.com/louislam/uptime-kuma), add a monitor of the type **Push**. Keep its heartbeat interval at 60 seconds, give it 2 or 3 retries, and set up where it sends its message.
+2. Copy its push address into Fleet: **Settings**, **Alerts**, **When Fleet is down**, **Save ping**.
+3. Press **Send a test**. The monitor turns green.
+
+Run the monitor on **another machine** than Fleet, or both are gone together. Any service that expects a regular call to an address works, such as Healthchecks. The address holds a secret, so Fleet stores it encrypted and doesn't show it again. With `https`, the monitor needs a certificate that is trusted publicly.
 
 ## Everyday commands
 

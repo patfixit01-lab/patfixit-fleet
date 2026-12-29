@@ -86,6 +86,7 @@ shellcheck install.sh deploy/*.sh tools/*.sh backend/fleet/agent/join.sh
 | Integrations Center health checks | `test_discovery`, `e2e` |
 | SSH button opens Termix (a real Termix was never tested) | `test_ssh_button`, `e2e` |
 | Telegram and ntfy alerts (the real services were never tested) | `test_msp`, `test_backups` |
+| Ping to a monitor when Fleet is up (a real Uptime Kuma was never tested) | `test_ping` |
 
 ### Installer and updates
 

@@ -1,6 +1,10 @@
-"""Tells you about problems by Telegram and ntfy: once when a problem stays, and once when it is over."""
+"""Tells you about problems by Telegram and ntfy: once when a problem stays, and once when it is over.
+
+And pings a monitor such as Uptime Kuma, so that the monitor can tell you when Fleet itself is down.
+"""
 import asyncio
 import base64
+import http.client
 import json
 import logging
 import re
@@ -27,6 +31,7 @@ log = logging.getLogger("fleet.alerts")
 router = APIRouter(prefix="/api/v1")
 EVERY, STAYS = 30, timedelta(minutes=2)  # shorter problems, such as a restart, are not worth a message
 CONTEXT = "alerts"
+PING_EVERY, PING_TIMEOUT = 60, 10  # seconds
 TOLD, OWN = "backup_told", (0, "backup")  # a problem of Fleet itself belongs to no server
 
 
@@ -35,6 +40,7 @@ class Channels(BaseModel):
     telegram_chat: str = ""
     ntfy_url: str = ""
     ntfy_token: str = ""
+    ping_url: str = ""  # holds the monitor's secret, so it is never sent to the page
 
 
 class ChannelsChange(BaseModel):
@@ -43,6 +49,7 @@ class ChannelsChange(BaseModel):
     telegram_chat: str | None = Field(default=None, max_length=40)
     ntfy_url: str | None = Field(default=None, max_length=300)
     ntfy_token: str | None = Field(default=None, max_length=200)
+    ping_url: str | None = Field(default=None, max_length=300)
 
 
 def load(db: Session) -> Channels:
@@ -83,6 +90,37 @@ def send(c: Channels, title: str, text: str, urgent: bool) -> list[str]:
         except (OSError, ValueError) as e:
             bad.append(f"{name} can't be reached ({type(e).__name__})")
     return bad
+
+
+# --------------------------------------------------------------------- The ping
+def ping(url: str) -> str | None:
+    """Calls the monitor. Returns what went wrong, without the address."""
+    try:
+        with urllib.request.build_opener(NoRedirect).open(url, timeout=PING_TIMEOUT) as r:
+            r.read(1000)
+    except urllib.error.HTTPError as e:
+        return f"The monitor answered with error {e.code}"
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        return f"The monitor can't be reached ({type(e).__name__})"
+    return None
+
+
+def beat() -> None:
+    """Reads the address from the database first: without the database Fleet is down, and no ping goes out."""
+    with Session(get_engine()) as db:
+        url = load(db).ping_url
+    if url and (bad := ping(url)):
+        log.warning("ping not sent: %s", bad)
+
+
+async def supervise_ping() -> None:
+    """Apart from the alerts, so that a monitor that hangs doesn't delay them."""
+    while True:
+        try:
+            await run_in_threadpool(beat)
+        except Exception as e:
+            log.error("pinging the monitor failed: %s", type(e).__name__)
+        await asyncio.sleep(PING_EVERY)
 
 
 # ---------------------------------------------------------------------- Watching
@@ -180,7 +218,17 @@ async def supervise() -> None:
 def channels(s: Admin, db: Db) -> dict[str, Any]:
     c = load(db)
     return {"telegram": bool(c.telegram_token), "telegram_chat": c.telegram_chat, "ntfy_url": c.ntfy_url,
-            "ntfy_token": bool(c.ntfy_token)}
+            "ntfy_token": bool(c.ntfy_token), "ping": bool(c.ping_url)}
+
+
+def web_address(url: str) -> bool:
+    try:
+        u = urlsplit(url)
+        _ = u.port  # raises for a port that is no number
+    except ValueError:
+        return False
+    return bool(u.scheme in ("http", "https") and u.hostname and not u.username
+                and re.fullmatch(r"[\x21-\x7e]+", url))
 
 
 @router.patch("/alert-channels")
@@ -197,6 +245,8 @@ def change(body: ChannelsChange, s: FreshAdmin, request: Request, db: Db) -> dic
             raise problem(422, "bad_url", "Use the full address with the topic, such as https://ntfy.sh/my-topic")
     if c.ntfy_token and not re.fullmatch(r"[\x21-\x7e]+", c.ntfy_token):
         raise problem(422, "bad_token", "The ntfy token has characters that can't be right.")
+    if c.ping_url and not web_address(c.ping_url):
+        raise problem(422, "bad_url", "Use the full push address of your monitor, starting with http:// or https://")
     db.merge(Setting(key="alerts", value=base64.b64encode(encrypt(c.model_dump_json(), CONTEXT)).decode()))
     audit.write(db, s.user.username, client_ip(request), "alerts.change")
     db.commit()
@@ -206,9 +256,11 @@ def change(body: ChannelsChange, s: FreshAdmin, request: Request, db: Db) -> dic
 @router.post("/alert-channels/test", status_code=204)
 def test(s: Admin, db: Db) -> None:
     c = load(db)
-    if not (c.ntfy_url or (c.telegram_token and c.telegram_chat)):
-        raise problem(409, "no_channel", "Set up Telegram or ntfy first.")
+    if not (c.ntfy_url or c.ping_url or (c.telegram_token and c.telegram_chat)):
+        raise problem(409, "no_channel", "Set up Telegram, ntfy or the ping first.")
     db.rollback()
     bad = send(c, "PatFixIt Fleet", "This is a test. Alerts arrive here.", False)
+    if c.ping_url and (failed := ping(c.ping_url)):
+        bad.append(failed)
     if bad:
         raise problem(502, "not_sent", ". ".join(bad) + ".")

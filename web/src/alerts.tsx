@@ -3,7 +3,7 @@ import { api } from "./api";
 import { adminApi } from "./fresh";
 import { Field, Form, message, Notice, useLoad } from "./ui";
 
-interface Channels { telegram: boolean; telegram_chat: string; ntfy_url: string; ntfy_token: boolean }
+interface Channels { telegram: boolean; telegram_chat: string; ntfy_url: string; ntfy_token: boolean; ping: boolean }
 
 export function Alerts() {
   const { data, error, reload } = useLoad<Channels>("/alert-channels");
@@ -11,26 +11,28 @@ export function Alerts() {
   const [chat, setChat] = useState("");
   const [url, setUrl] = useState("");
   const [ntfy, setNtfy] = useState("");
+  const [ping, setPing] = useState("");
   const [told, setTold] = useState<{ kind: "good" | "bad"; text: string }>();
   useEffect(() => { if (data) { setChat(data.telegram_chat); setUrl(data.ntfy_url); } }, [data]);
   const save = async (body: object) => {
     setTold(undefined);
     await adminApi("PATCH", "/alert-channels", body);
-    setToken(""); setNtfy(""); setTold({ kind: "good", text: "Saved." }); await reload();
+    setToken(""); setNtfy(""); setPing(""); setTold({ kind: "good", text: "Saved." }); await reload();
   };
   const off = async (body: object) => { try { await save(body); } catch (e) { setTold({ kind: "bad", text: message(e) }); } };
   const test = async () => {
     try { await api("POST", "/alert-channels/test"); setTold({ kind: "good", text: "Sent. It should arrive in a few seconds." }); }
     catch (e) { setTold({ kind: "bad", text: message(e) }); }
   };
-  const on = data && (data.ntfy_url || (data.telegram && data.telegram_chat));
+  const on = data && (data.ntfy_url || data.ping || (data.telegram && data.telegram_chat));
+  const alerts = data && (data.ntfy_url || (data.telegram && data.telegram_chat));
   return (
     <>
       <h2>Alerts</h2>
       <p>You get a message when a problem lasts longer than 2 minutes, and one when it is over: a server is offline, a disk is full, a container is unhealthy.</p>
       <Notice>{error}</Notice>
       <Notice kind={told?.kind}>{told?.text}</Notice>
-      {data && !on && <p>No alerts are sent yet. Set up at least one of these.</p>}
+      {data && !alerts && <p>No alerts are sent yet. Set up Telegram or ntfy.</p>}
       {on && <button onClick={test}>Send a test</button>}
       <div className="columns">
         <section>
@@ -51,6 +53,14 @@ export function Alerts() {
               hint={data?.ntfy_token ? "Saved. Type a new one to replace it." : "Only if your ntfy server needs one."} />
           </Form>
           {data?.ntfy_url && <button className="link" onClick={() => off({ ntfy_url: "", ntfy_token: "" })}>Switch ntfy off</button>}
+        </section>
+        <section>
+          <h3>When Fleet is down</h3>
+          <Form submit="Save ping" action={() => save(ping ? { ping_url: ping } : {})}>
+            <Field label="Push address of your monitor" type="password" autoComplete="off" value={ping} onChange={(e) => setPing(e.target.value)}
+              hint={data?.ping ? "Saved. Type a new one to replace it." : "In Uptime Kuma, add a monitor of the type Push and copy its address. Fleet calls it every minute."} />
+          </Form>
+          {data?.ping && <button className="link" onClick={() => off({ ping_url: "" })}>Switch the ping off</button>}
         </section>
       </div>
     </>

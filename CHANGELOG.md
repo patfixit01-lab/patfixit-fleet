@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: hear when Fleet is down
+
+### Added
+- **A ping to Uptime Kuma** or a similar monitor, every minute, so that you are told when Fleet itself is down. Set it up under Settings, Alerts. [How](README.md#hear-when-fleet-is-down). Nothing is sent until you do.
+
 ## Unreleased: "OK again" is not lost
 
 ### Fixed
