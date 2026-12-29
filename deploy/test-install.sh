@@ -173,6 +173,43 @@ sudo ./install.sh install --yes --restore "$old_dump"
 [[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the backup was not used"
 [[ $(sums) == "$old" ]] || fail "keys or certificates changed"
 
+step "Upgrade to the newest version, and roll it back"
+# A folder and a remote of their own, because CI has only one commit
+git init -q --bare -b main /tmp/origin.git; mkdir /tmp/fleet; git archive HEAD | tar -x -C /tmp/fleet
+up() { git -C /tmp/fleet -c user.name=test -c user.email=test@example.com "$@"; }
+up init -q -b main; up remote add origin /tmp/origin.git; up add -A; up commit -qm first; up push -q origin main
+first=$(up rev-parse HEAD); runs() { sudo sed -n 's/^FLEET_COMMIT=//p' $DIR/fleet.env; }
+sudo /tmp/fleet/install.sh install --yes > /dev/null
+[[ $(runs) == "$first" ]] || fail "the installed commit is not known"
+refuses sudo /tmp/fleet/install.sh rollback --yes
+[[ $(sudo /tmp/fleet/install.sh upgrade --yes) == *"up to date"* ]] || fail "sees an update that isn't there"
+echo "# newer" >> /tmp/fleet/backend/fleet/__init__.py; up commit -qam second; up push -q origin main; second=$(up rev-parse HEAD)
+up checkout -q --detach "$first"  # as after looking at an old version
+sudo /tmp/fleet/install.sh upgrade --check | tee /tmp/out
+grep -q second /tmp/out || fail "the new version is not shown"
+[[ $(up rev-parse HEAD) == "$first" && $(runs) == "$first" ]] || fail "--check changed something"
+code=0; echo n | sudo /tmp/fleet/install.sh upgrade || code=$?
+[[ $code == 3 && $(up rev-parse HEAD) == "$first" ]] || fail "a no to the upgrade changed something"
+echo "# mine" >> /tmp/fleet/README.md
+refuses sudo /tmp/fleet/install.sh upgrade --yes; grep -q README.md /tmp/out || fail "the changed file is not named"
+up checkout -q -- README.md
+sudo /tmp/fleet/install.sh upgrade --yes
+[[ $(runs) == "$second" && $(up symbolic-ref --short HEAD) == main ]] || fail "the upgrade did not install the newest version"
+[[ -z $(find /tmp/fleet ! -user "$(id -un)") ]] || fail "root left files in the folder"
+[[ $(sums) == "$old" && $(databases) == "fleet" ]] || fail "keys or databases changed"
+sql "INSERT INTO users (username, password_hash, role, status, totp_confirmed, totp_last_step) VALUES ('extra','x','viewer','pending',false,0)" > /dev/null
+refuses sudo /tmp/fleet/install.sh restore --yes $DIR/backups/FILE.dump; grep -q "backups/fleet-" /tmp/out || fail "the backups are not listed"
+last=$(sudo sed -n 's/^BACKUP=//p' $DIR/last-update); sudo cp "$last" /tmp/good.dump; echo x | sudo tee -a "$last" > /dev/null
+refuses sudo /tmp/fleet/install.sh rollback --yes  # a damaged backup
+[[ $(up symbolic-ref --short HEAD) == main && $(runs) == "$second" ]] || fail "a rollback that failed left another version in the folder"
+sudo cp /tmp/good.dump "$last"
+sudo /tmp/fleet/install.sh rollback --yes
+[[ $(runs) == "$first" && $(up rev-parse HEAD) == "$first" ]] || fail "the version from before doesn't run"
+[[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the data from before is not back"
+curl -fsS --max-time 10 --cacert /tmp/ca.crt "$url/readyz"; echo
+sudo /tmp/fleet/install.sh upgrade --yes > /dev/null
+[[ $(runs) == "$second" ]] || fail "no upgrade after a rollback"
+
 step "A backup each night, tested, with a copy on another machine"
 me=$(id -un); mkdir -p ~/.ssh; chmod 700 ~/.ssh
 refuses sudo ./install.sh backup-target --yes 'x;id@host'

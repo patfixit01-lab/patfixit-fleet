@@ -23,7 +23,8 @@ Running it again is safe. It then works as an update and makes a backup first.
 
 | Place | Content |
 |---|---|
-| `/opt/patfixit-fleet/fleet.env` | Address, hostname and version |
+| `/opt/patfixit-fleet/fleet.env` | Address, hostname, version and commit |
+| `/opt/patfixit-fleet/last-update` | Commit and backup from before the last update, for `rollback` |
 | `/opt/patfixit-fleet/secrets/` | Database password, master key, certificate keys. Only for root |
 | `/opt/patfixit-fleet/ca.crt` | Certificate authority for your devices. Not secret |
 | `/opt/patfixit-fleet/backups/` | Backups and their checksums |
@@ -52,44 +53,66 @@ Settings, search for "CA certificate", install it and choose the file. The place
 
 ```bash
 cd ~/patfixit-fleet
-git pull
-sudo ./install.sh install
+sudo ./install.sh upgrade
 ```
 
-Versions 0.3 and 0.4 have the same database, and servers connected with 0.4 also work with 0.3.
+`upgrade` gets the newest version of `main`, shows what is new, asks, and then does the same as `install`. `upgrade --check` only looks. `upgrade --yes` doesn't ask.
+
+It works as the owner of the folder, not as root, so your files stay yours. It stops and changes nothing when you changed files there, when the folder is on another branch, or when it has commits of its own. If you looked at an old version with `git checkout`, it goes back to `main` by itself.
+
+**A version without `upgrade`** says "Unknown command". Update once by hand:
+
+```bash
+cd ~/patfixit-fleet
+git switch main && git pull --ff-only && sudo ./install.sh install
+```
 
 The update builds the new version while Fleet goes on, stops Fleet, keeps a copy of its database, and starts the new version. **If anything fails, the version from before runs again with its data,** certificates and settings. Then it stops with an error, and `/var/log/patfixit-fleet.log` says why.
 
 It refuses to start when the server lost the address that Fleet uses. Nothing is changed then.
 
-**To go back to an older version later,** use it together with a backup from its time, because an old version doesn't understand a newer database. Everything after that backup is lost:
+## Go back to an older version
+
+You don't need this after an update that failed: that one goes back by itself. This is for a new version that runs, but gives you trouble.
 
 ```bash
-git log --oneline
-git checkout OLD-COMMIT
-git checkout main -- install.sh
-sudo ./install.sh install --restore /opt/patfixit-fleet/backups/FILE.dump
+sudo ./install.sh rollback
 ```
 
-The second `checkout` takes the installer of today, because older ones don't know `--restore`.
+It takes the version and the backup from right before the last update, shows both and asks. **Everything that changed in Fleet since then is lost there**, so the state of now is backed up first. It goes back one update, not several. The first update from a version without `upgrade` can't be undone this way.
+
+**To another version,** use it together with a backup from its time, because an old version doesn't understand a newer database. First look what there is:
+
+```bash
+cd ~/patfixit-fleet
+git log --format='%h %ci %s' -20
+sudo find /opt/patfixit-fleet/backups -name '*.dump' | sort
+```
+
+Then put your own choice in the first two lines. The names here are only examples:
+
+```bash
+version=1a2b3c4
+backup=/opt/patfixit-fleet/backups/fleet-20260102-030405-0123456789abcdef.dump
+git checkout "$version" && git checkout main -- install.sh &&
+  sudo ./install.sh install --restore "$backup"
+```
+
+The second `checkout` takes the installer of today, because older ones don't know `--restore`. To update again later: `git checkout -f main`, then `sudo ./install.sh upgrade`. The `-f` drops changes you made to files there.
 
 ## Backup and restore
 
 ```bash
 sudo ./install.sh backup
-sudo ./install.sh restore /opt/patfixit-fleet/backups/FILE.dump
+sudo find /opt/patfixit-fleet/backups -name '*.dump' | sort      # what there is, the newest last
+sudo ./install.sh restore /opt/patfixit-fleet/backups/NAME.dump   # NAME: one from that list
 ```
 
 - A backup holds accounts, settings and the audit log. It is checked after it is made.
 - Before a restore, the checksum and the key are checked, the backup is read into a database of its own and brought up to this version, and the current state is backed up. Fleet stops only after that. If the restore fails, the state from before runs again.
 - A backup from an older version works. One from a newer version is refused.
-- There is no schedule yet. For a nightly backup, add this with `sudo crontab -e`:
-
-```text
-17 3 * * * /home/USER/patfixit-fleet/install.sh backup --yes >/dev/null
-```
-
-Old backups are never deleted for you.
+- For a backup each night, with a restore test: `sudo ./install.sh schedule on`. [Backups](BACKUPS.md) has the details, also for a copy on another machine.
+- Of the nightly ones the last 14 stay. Backups made by hand or by an update are never deleted for you.
 
 **On a new machine:** install Fleet, copy your saved `master_key` over `/opt/patfixit-fleet/secrets/master_key`, run `install` again, copy the `.dump` and `.dump.sha256` files, then restore.
 

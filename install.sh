@@ -11,9 +11,10 @@ ENV_FILE=$DIR/fleet.env
 SECRETS=$DIR/secrets
 BACKUPS=$DIR/backups
 LOG=/var/log/patfixit-fleet.log
+LAST=$DIR/last-update  # which commit and backup belong together, for rollback
 KEEP=$DIR/previous  # settings and certificates from before an update, only while it runs
 YES=false; ADDRESS=""; NAME=""; ANY_OS=false; DELETE_DATA=false; RESTORE=""
-STOPPED=false; WAS_RUNNING=false; OLD_VERSION=""
+STOPPED=false; WAS_RUNNING=false; OLD_VERSION=""; CHECK=false; LAST_BACKUP=""; SOURCE_BACK=""
 
 
 say()  { printf '%s\n' "$*" || true; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
@@ -47,6 +48,35 @@ load() {  # reads the values we wrote; the file is never run as code
     [[ -n $NAME ]] || NAME=$(sed -n 's/^FLEET_HOSTNAME=//p' "$ENV_FILE")  # --hostname goes first
     export FLEET_DIR=$DIR
 }
+
+# ------------------------------------------------------- The folder with Fleet's source
+src_git() {  # as the owner of the folder: root would leave files there that its owner can't update any more
+    local owner home; owner=$(stat -c %U "$SRC")
+    home=$(getent passwd "$owner" | cut -d: -f6); [[ -n $home ]] || return 1
+    # umask: the image takes these files, and its own user has to read them. 9: git must not keep the lock
+    (umask 022; exec 9>&-
+     if [[ $owner == root ]]; then GIT_TERMINAL_PROMPT=0 git -C "$SRC" "$@"
+     else runuser -u "$owner" -- env HOME="$home" GIT_TERMINAL_PROMPT=0 git -C "$SRC" "$@"; fi)
+}
+from_git() { [[ -e $SRC/.git ]] && have git; }
+changed_files() { src_git status --porcelain --untracked-files=no; }
+source_commit() {  # empty when it is not known, or when files were changed by hand
+    local changes; from_git && changes=$(changed_files 2>/dev/null) && [[ -z $changes ]] || return 0
+    src_git rev-parse HEAD 2>/dev/null || true
+}
+need_clean_source() {
+    from_git || die "$SRC was not made with git clone, so this can't be done here. See docs/UBUNTU-INSTALLATION.md"
+    local changes; changes=$(changed_files) || die "git can't read $SRC"
+    [[ -z $changes ]] || die "Files in $SRC were changed, so nothing was done:
+$(head -n 10 <<< "$changes")
+Look at them: git diff HEAD. Put them aside: git stash"
+}
+source_back() {  # after a rollback that failed: the folder goes with the version that runs
+    [[ -n $SOURCE_BACK ]] || return 0
+    src_git checkout -q "$SOURCE_BACK" >> "$LOG" 2>&1 || say "Warning: $SRC could not be put back to $SOURCE_BACK"
+    SOURCE_BACK=""
+}
+installed_commit() { sed -n 's/^FLEET_COMMIT=//p' "$ENV_FILE"; }
 
 valid_ip() {
     local o; [[ $1 =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
@@ -168,10 +198,11 @@ CNF
 }
 
 write_env() {
-    local version; version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$SRC/backend/fleet/__init__.py")
+    local version commit; version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$SRC/backend/fleet/__init__.py")
     [[ -n $version ]] || die "Can't read the version"
+    commit=$(source_commit)
     [[ $NAME != none ]] || NAME=""
-    printf '# Written by install.sh\nFLEET_ADDRESS=%s\nFLEET_HOSTNAME=%s\nFLEET_VERSION=%s\nFLEET_DIR=%s\n' "$ADDRESS" "$NAME" "$version" "$DIR" > "$ENV_FILE.new"
+    printf '# Written by install.sh\nFLEET_ADDRESS=%s\nFLEET_HOSTNAME=%s\nFLEET_VERSION=%s\nFLEET_COMMIT=%s\nFLEET_DIR=%s\n' "$ADDRESS" "$NAME" "$version" "$commit" "$DIR" > "$ENV_FILE.new"
     mv "$ENV_FILE.new" "$ENV_FILE"; export FLEET_DIR=$DIR
 }
 
@@ -198,8 +229,12 @@ use_db() {  # use_db NEW OLD -> NEW becomes Fleet's database, and the present on
 }
 migrate() { compose run --rm -T --no-deps -e "FLEET_DB_NAME=$1" app alembic upgrade head </dev/null; }
 
+need_backup() {
+    [[ -f $1 && -r $1 ]] || die "There is no backup $1. Nothing was changed. The newest ones here:
+$(find "$BACKUPS" -name '*.dump' 2>/dev/null | sort -r | head -5 | grep . || echo none)"
+}
 check_backup() {
-    [[ -r $1 ]] || die "Can't read $1"
+    need_backup "$1"
     [[ -r $1.sha256 ]] || die "$1.sha256 is missing, so the backup can't be checked"
     (cd "$(dirname "$1")" && sha256sum -c --quiet "$(basename "$1").sha256") >/dev/null 2>&1 || die "The checksum is wrong: this backup is damaged"
     [[ $1 == *-"$(key_id)".dump ]] || die "This backup belongs to another master key. Put the right one in $SECRETS/master_key first."
@@ -250,6 +285,7 @@ begin() {  # from here on, every way out except finish leads to go_back
 go_back() {
     local good=true
     trap - EXIT; trap '' INT TERM; set +e
+    source_back
     if [[ $STOPPED == true ]]; then say "Going back to how it was before..."; compose stop app >> "$LOG" 2>&1; fi
     [[ ! -e $KEEP/fleet.env ]] || cp -p "$KEEP/fleet.env" "$ENV_FILE"
     [[ ! -e $KEEP/ca.crt ]] || cp -p "$KEEP/ca.crt" "$DIR/ca.crt"
@@ -285,9 +321,11 @@ start_app() {
 }
 
 cmd_install() {
-    local update=false data=false new; installed && update=true
+    local update=false data=false new old_commit="" new_commit; installed && update=true
     say "PatFixIt Fleet $([[ $update == true ]] && echo update || echo installation)"
     [[ -z $RESTORE || $update == true ]] || die "Install Fleet first, then restore the backup."
+    [[ -z $RESTORE ]] || need_backup "$RESTORE"
+    [[ $update == false ]] || old_commit=$(installed_commit)
     check_system
     choose_address
     say "Will use: https://$ADDRESS:$PORT, files in $DIR, one Docker project named patfixit-fleet"
@@ -323,6 +361,15 @@ cmd_install() {
     fi
     start_app
     [[ $data == false ]] || finish
+    SOURCE_BACK=""
+    new_commit=$(installed_commit)
+    if [[ $data == true && ( -n $RESTORE || $old_commit != "$new_commit" || -z $new_commit ) ]]; then
+        rm -f -- "$LAST"  # it told how to go back from another version
+        if [[ -z $RESTORE && -n $old_commit && -n $LAST_BACKUP ]]; then
+            printf 'COMMIT=%s\nBACKUP=%s\n' "$old_commit" "$LAST_BACKUP" > "$LAST"
+            say "To go back to the version from before: sudo ./install.sh rollback"
+        fi
+    fi
     [[ -z $RESTORE ]] || note_restored
     ! scheduled || put_job
     say "Fleet answers on https://$ADDRESS:$PORT"
@@ -330,9 +377,66 @@ cmd_install() {
     printf '\n  Open:        https://%s:%s\n  Certificate: %s (trust it on your devices, see the README)\n' "$ADDRESS" "$PORT" "$DIR/ca.crt"
 }
 
+cmd_upgrade() {
+    need_install; need_clean_source
+    local branch now target from new
+    branch=$(src_git symbolic-ref -q --short HEAD || true)
+    [[ -z $branch || $branch == main ]] || die "$SRC is on the branch $branch. Updates come from main: git switch main"
+    run "Looking for a new version" src_git fetch origin +refs/heads/main:refs/remotes/origin/main
+    now=$(src_git rev-parse HEAD); target=$(src_git rev-parse origin/main)
+    src_git merge-base --is-ancestor "$now" "$target" || die "$SRC has commits that are not in origin/main, so nothing was changed. See them: git log origin/main..HEAD"
+    from=$(installed_commit)
+    if [[ $from == "$target" ]]; then
+        # After looking at an old version, the folder can still be there.
+        if [[ $CHECK == false && ( $now != "$target" || -z $branch ) ]]; then get_main; fi
+        say "Fleet is up to date (${target:0:7})."; return
+    fi
+    if [[ -n $from ]] && src_git cat-file -e "$from^{commit}" 2>/dev/null; then
+        new=$(src_git log --no-merges --format='  %h %s' "$from..$target")
+        say "Runs now: ${from:0:7}. New: ${target:0:7}"
+        head -n 20 <<< "$new"
+        [[ $(wc -l <<< "$new") -le 20 ]] || echo "  ... and more"
+    else say "Fleet doesn't know yet which commit runs here. The newest is ${target:0:7}."; fi
+    say "Details: https://github.com/patfixit01-lab/patfixit-fleet/blob/main/CHANGELOG.md"
+    if [[ $CHECK == true ]]; then say "To install it: sudo ./install.sh upgrade"; return; fi
+    ask "Update now? It makes a backup first. Fleet is away for a moment, and goes back by itself if the update fails."
+    get_main
+    # The new version brings its own installer, so that one goes on from here.
+    exec bash "$SRC/install.sh" install --yes ${NAME:+--hostname "$NAME"}
+}
+get_main() {
+    run "Getting the new version" src_git switch main
+    run "Bringing the folder up to date" src_git merge --ff-only origin/main
+}
+
+cmd_rollback() {
+    need_install; need_clean_source
+    local commit backup
+    [[ -s $LAST ]] || die "Nothing to go back to: no update since then was recorded here. To choose a version and backup yourself, see 'Go back to an older version' in docs/UBUNTU-INSTALLATION.md"
+    commit=$(sed -n 's/^COMMIT=//p' "$LAST"); backup=$(sed -n 's/^BACKUP=//p' "$LAST")
+    if ! [[ $commit =~ ^[0-9a-f]{40,64}$ ]] || ! src_git cat-file -e "$commit^{commit}" 2>/dev/null; then
+        die "The version from before is not in $SRC any more"
+    fi
+    need_backup "$backup"
+    say "Goes back to:  $(src_git log -1 --format='%h, %cs, %s' "$commit")"
+    say "With the data: $(basename "$backup")"
+    say "Everything that changed in Fleet since that update is lost there: accounts, servers, settings, audit log. The state of now is backed up first."
+    ask "Go back?"
+    YES=true; RESTORE=$backup
+    SOURCE_BACK=$(src_git symbolic-ref -q --short HEAD || src_git rev-parse HEAD)
+    trap 'code=$?; source_back; exit "$code"' EXIT
+    run "Getting the version from before" src_git checkout -q --detach "$commit"
+    cmd_install
+    trap - EXIT
+    say "To update again later: sudo ./install.sh upgrade"
+}
+
 cmd_status() {
     need_install
+    local commit here; commit=$(installed_commit); here=$(source_commit)
     compose ps --format 'table {{.Service}}\t{{.Status}}'
+    say "Version:     $(sed -n 's/^FLEET_VERSION=//p' "$ENV_FILE") ($([[ -n $commit ]] && echo "${commit:0:7}" || echo "commit not known"))"
+    [[ -z $commit || -z $here || $commit == "$here" ]] || say "             This folder has another version (${here:0:7}). To update: sudo ./install.sh upgrade"
     say "Address:     https://$ADDRESS:$PORT"
     [[ -z $NAME ]] || say "Hostname:    $NAME, through your reverse proxy"
     say "Certificate: until $(openssl x509 -in "$SECRETS/tls.crt" -noout -enddate | cut -d= -f2)"
@@ -356,7 +460,7 @@ cmd_backup() {
     done
     compose exec -T db pg_dump -U fleet -d fleet -Fc > "$f.part" 2>> "$LOG" || { rm -f "$f.part"; die "The backup failed. See $LOG"; }
     [[ $(compose exec -T db pg_restore --list < "$f.part" 2>> "$LOG") == *"TABLE DATA public users"* ]] || { rm -f "$f.part"; die "The backup is not readable"; }
-    mv "$f.part" "$f"; (cd "$BACKUPS" && sha256sum "$(basename "$f")" > "$(basename "$f").sha256")
+    mv "$f.part" "$f"; LAST_BACKUP=$f; (cd "$BACKUPS" && sha256sum "$(basename "$f")" > "$(basename "$f").sha256")
     say "Backup: $f"
     say "Copy it to another machine. Keep $SECRETS/master_key somewhere else: without it, one-time codes can't be read."
 }
@@ -436,7 +540,7 @@ cmd_backup_target() {
 
 cmd_restore() {
     local f=${1:-}; [[ -n $f ]] || { echo "Usage: sudo ./install.sh restore FILE" >&2; exit 2; }
-    need_install
+    need_install; need_backup "$f"
     running db || die "Fleet's database is not running. Start it: sudo ./install.sh install"
     check_backup "$f"
     say "This replaces all accounts, settings and the audit log with the state in $(basename "$f")."
@@ -458,7 +562,7 @@ cmd_uninstall() {
         local a=""; read -rp "Type 'delete my data' to go on: " a || true
         [[ $a == "delete my data" ]] || { say "Stopped. Nothing was deleted."; exit 3; }
         run "Removing Fleet and its data" compose down --volumes --remove-orphans
-        drop_job; rm -rf -- "${DIR:?}/backup" "${DIR:?}/secrets" "${DIR:?}/backups" "${DIR:?}/previous" "$DIR/ca.crt" "$ENV_FILE"; rmdir "$DIR" 2>/dev/null || true
+        drop_job; rm -rf -- "${DIR:?}/backup" "${DIR:?}/secrets" "${DIR:?}/backups" "${DIR:?}/previous" "$DIR/ca.crt" "$ENV_FILE" "$LAST"; rmdir "$DIR" 2>/dev/null || true
         say "Fleet and its data are gone. Docker itself was not touched."
     else
         ask "Stop and remove Fleet? Its data stays."
@@ -480,6 +584,9 @@ usage() { cat <<'TXT'
 PatFixIt Fleet
 
   sudo ./install.sh install              install, or update to the version in this folder
+  sudo ./install.sh upgrade              get the newest version and update to it
+  sudo ./install.sh upgrade --check      only look whether there is a newer version
+  sudo ./install.sh rollback             undo the last update, with the data from before it
   sudo ./install.sh status               is it running, certificate, last backup, audit log check
   sudo ./install.sh logs                 last messages of the server
   sudo ./install.sh setup-code           new code for making the first admin
@@ -506,6 +613,7 @@ main() {
         case $1 in
             --yes) YES=true ;;
             --any-os) ANY_OS=true ;;
+            --check) CHECK=true ;;
             --delete-data) DELETE_DATA=true ;;
             --address) ADDRESS=${2:-}; [[ -n $ADDRESS ]] || { echo "--address needs an address" >&2; exit 2; }; shift ;;
             --hostname) NAME=${2:-}; NAME=${NAME,,}
@@ -516,13 +624,16 @@ main() {
         esac
         shift
     done
-    case $cmd in ""|help) usage; exit 0 ;; install|update|status|logs|setup-code|reset-user|backup|restore|schedule|backup-target|uninstall) ;; *) echo "Unknown command: $cmd" >&2; usage >&2; exit 2 ;; esac
+    case $cmd in ""|help) usage; exit 0 ;; install|update|upgrade|rollback|status|logs|setup-code|reset-user|backup|restore|schedule|backup-target|uninstall) ;; *) echo "Unknown command: $cmd" >&2; usage >&2; exit 2 ;; esac
+    [[ $CHECK == false || $cmd == upgrade || $cmd == update ]] || { echo "--check goes with upgrade" >&2; exit 2; }
     [[ $EUID -eq 0 ]] || { echo "Run this with sudo." >&2; exit 1; }
     [[ $DIR == /* && $DIR != / && $DIR != *[[:space:]]* ]] || { echo "FLEET_DIR must be a full path without spaces" >&2; exit 2; }
     touch "$LOG"; chmod 600 "$LOG"
     exec 9> /run/lock/patfixit-fleet.lock; flock -n 9 || die "Another install.sh is running"
     case $cmd in
-        install|update) cmd_install ;;
+        install) cmd_install ;;
+        upgrade|update) cmd_upgrade ;;
+        rollback) cmd_rollback ;;
         status) cmd_status ;;
         logs) need_install; compose logs --tail 100 app ;;
         setup-code) need_install; show_setup_code || die "Fleet has an admin already. Locked out? sudo ./install.sh reset-user NAME" ;;
