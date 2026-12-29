@@ -35,8 +35,9 @@ sudo grep -qF "$setup" /var/log/patfixit-fleet.log && fail "the setup code is in
 [[ $(sudo ss -Hltn 'sport = :7777' | awk '{print $4}') == "$ip:7777" ]] || fail "listens on more than $ip"
 [[ -z $(sudo ss -Hltn 'sport = :5432') ]] || fail "the database is reachable"
 inspect=$(sudo docker inspect patfixit-fleet-app-1 patfixit-fleet-db-1)
-for f in db_password master_key; do if [[ $inspect == *"$(sudo cat $DIR/secrets/$f)"* ]]; then fail "$f shows in docker inspect"; fi; done
+for f in db_password app_db_password master_key; do if [[ $inspect == *"$(sudo cat $DIR/secrets/$f)"* ]]; then fail "$f shows in docker inspect"; fi; done
 [[ $(sudo docker exec patfixit-fleet-app-1 id -u) == 10001 ]] || fail "the app runs as another user"
+sudo docker exec patfixit-fleet-app-1 test ! -e /run/secrets/db_password || fail "the app has the password of the database's owner"
 sudo -u nobody ls $DIR/secrets 2>/dev/null && fail "other users can read the secrets"
 
 step "Use it in a browser"
@@ -119,7 +120,7 @@ dc() { sudo docker compose --env-file $DIR/fleet.env -f deploy/docker-compose.ym
 image() { sudo docker inspect -f '{{.Image}}' patfixit-fleet-app-1; }
 databases() { sql "SELECT string_agg(datname, ' ' ORDER BY datname) FROM pg_database WHERE datname LIKE 'fleet%'"; }
 version=$(sql "SELECT version_num FROM alembic_version")
-dc stop app; dc run --rm -T --no-deps app alembic downgrade -1
+dc stop app; dc run --rm -T --no-deps migrate alembic downgrade -1
 older=$(sql "SELECT version_num FROM alembic_version"); [[ $older != "$version" ]] || fail "the database is not older"
 sudo ./install.sh backup; old_dump=$(sudo find $DIR/backups -name '*.dump' | sort | tail -1)
 dc up -d --wait app
@@ -183,6 +184,23 @@ sql "INSERT INTO users (username, password_hash, role, status, totp_confirmed, t
 sudo ./install.sh install --yes --restore "$old_dump"
 [[ $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the backup was not used"
 [[ $(sums) == "$old" ]] || fail "keys or certificates changed"
+
+step "From before the app had a database user of its own: a failed update goes back, and a good one works"
+previous=be4dd26cb01fe053608f3b1ce6eb205ae2554ebe  # main before that change
+git fetch -q --depth=1 origin $previous; rm -rf /tmp/previous; mkdir /tmp/previous; git archive $previous | tar -x -C /tmp/previous
+login() {  # the database user of the running app
+    curl -fsS --max-time 10 --cacert /tmp/ca.crt "$url/readyz" > /dev/null || fail "Fleet doesn't answer"
+    sql "SELECT string_agg(DISTINCT usename, ',') FROM pg_stat_activity WHERE datname = 'fleet' AND application_name <> 'psql'"
+}
+sudo /tmp/previous/install.sh install --yes > /dev/null
+[[ $(login) == fleet ]] || fail "the test did not start from the old version"
+cp backend/fleet/main.py /tmp/main.py; echo 'raise RuntimeError("test")' >> backend/fleet/main.py
+refuses sudo ./install.sh install --yes; cp /tmp/main.py backend/fleet/main.py
+[[ $(login) == fleet && $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the old version does not run again"
+sudo ./install.sh install --yes > /dev/null
+[[ $(login) == fleet_app && $(sql "SELECT count(*) FROM users") == "$before" ]] || fail "the app has no user of its own"
+[[ $(sql "SELECT has_table_privilege('fleet_app', 'audit_log', 'UPDATE') OR has_table_privilege('fleet_app', 'audit_log', 'DELETE')") == f ]] ||
+    fail "the app can change the audit log"
 
 step "Upgrade to the newest version, and roll it back"
 # A folder and a remote of their own, because CI has only one commit

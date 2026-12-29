@@ -27,7 +27,7 @@ The images of Node, Python and PostgreSQL are pinned by digest in `deploy/Docker
 |---|---|
 | `/opt/patfixit-fleet/fleet.env` | Address, hostname, version and commit |
 | `/opt/patfixit-fleet/last-update` | Commit and backup from before the last update, for `rollback` |
-| `/opt/patfixit-fleet/secrets/` | Database password, master key, certificate keys. Only for root |
+| `/opt/patfixit-fleet/secrets/` | Passwords of the two database users, master key, certificate keys. Only for root |
 | `/opt/patfixit-fleet/ca.crt` | Certificate authority for your devices. Not secret |
 | `/opt/patfixit-fleet/backups/` | Backups and their checksums |
 | Docker volume `patfixit-fleet_db` | The database |

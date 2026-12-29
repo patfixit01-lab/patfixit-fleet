@@ -50,7 +50,7 @@ docker exec "$DB" pg_dump -U fleet -d fleet -Fc > "$part" 2>> "$LOG" || stop "Th
 # A backup that nobody ever read back is only a hope.
 drill() {
     sql "DROP DATABASE IF EXISTS fleet_drill" && sql "CREATE DATABASE fleet_drill TEMPLATE template0" &&
-        docker exec -i "$DB" pg_restore -U fleet -d fleet_drill --no-owner --single-transaction --exit-on-error < "$part" >> "$LOG" 2>&1 &&
+        docker exec -i "$DB" pg_restore -U fleet -d fleet_drill --no-owner --no-privileges --single-transaction --exit-on-error < "$part" >> "$LOG" 2>&1 &&
         [[ $(psql -d fleet_drill -c "SELECT count(*) FROM alembic_version WHERE (SELECT count(*) FROM users) >= 0" < /dev/null) == 1 ]]
 }
 good=true; drill || good=false

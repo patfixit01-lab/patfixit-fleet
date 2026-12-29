@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased: a database user for the app
+
+### Changed
+- The app logs in to PostgreSQL as **`fleet_app`**, no longer as the owner of the database. It can read and write the data, but only add to the audit log, and can't change tables. The owner's password is not in the app's container any more.
+- A short container, `migrate`, brings the database up to date before the app starts.
+- The installer makes one new secret, `app_db_password`. Existing passwords and keys stay.
+
 ## Unreleased: pinned images
 
 ### Changed
