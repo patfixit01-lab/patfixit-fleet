@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: a warning before the certificate ends
+
+### Added
+- **The overview warns 60 days before Fleet's certificate ends,** and Telegram or ntfy say it once. Renew it with `sudo ./install.sh install` on Fleet's server.
+
 ## Unreleased: "OK again" is not lost
 
 ### Fixed

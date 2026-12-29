@@ -100,6 +100,8 @@ If the server has several addresses, choose one: `sudo ./install.sh install --ad
 
 Fleet makes its own certificate, so your browser warns you until you trust it. You do this once for each device. The certificate authority can sign for this one address only.
 
+The certificate itself lasts about two years and is renewed when you install or update. 60 days before it ends, the overview says so, and Telegram or ntfy tell you.
+
 On the server, make a copy that you can fetch:
 
 ```bash
