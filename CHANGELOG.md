@@ -5,6 +5,11 @@
 ### Added
 - **The overview warns 60 days before Fleet's certificate ends,** and Telegram or ntfy say it once. Renew it with `sudo ./install.sh install` on Fleet's server.
 
+## Unreleased: hear when Fleet is down
+
+### Added
+- **A ping to Uptime Kuma** or a similar monitor, every minute, so that you are told when Fleet itself is down. Set it up under Settings, Alerts. [How](README.md#hear-when-fleet-is-down). Nothing is sent until you do.
+
 ## 0.6.0
 
 **After updating from 0.5, run "Add server" again on each server** to get the new actions, details and commands. Everything from before works until then. [How](README.md#already-connected-with-an-older-version)
