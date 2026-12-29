@@ -7,54 +7,16 @@
 
 ## Unreleased: "OK again" is not lost
 
-### Fixed
-- **An "OK again" message was lost** when Telegram and ntfy could not be reached just then. It is now tried again until it arrives, like a "Problem" message.
+## 0.6.0
 
-## Unreleased: an action that can't be read
-
-### Fixed
-- **A running action was shown as failed** when the server could not read its progress once. Fleet now asks again. When it can never read it, the result is "not known" instead of "failed". Servers don't need to be connected again.
-
-## Unreleased: a database user for the app
-
-### Changed
-- The app logs in to PostgreSQL as **`fleet_app`**, no longer as the owner of the database. It can read and write the data, but only add to the audit log, and can't change tables. The owner's password is not in the app's container any more.
-- A short container, `migrate`, brings the database up to date before the app starts.
-- The installer makes one new secret, `app_db_password`. Existing passwords and keys stay.
-
-## Unreleased: pinned images
-
-### Changed
-- The images that Fleet is built from and runs on (Node, Python, PostgreSQL) are **pinned by digest**, so every installation gets the same ones. Newer ones come with an update of Fleet. The first update after this restarts the database once; data stays.
-
-## Unreleased: releases
-
-### Changed
-- **`sudo ./install.sh upgrade` installs the newest release,** not the newest commit of `main`. While there is no release, it takes `main` as before. It never goes back to something older by itself. [How releases work](docs/RELEASES.md)
-- `status` names the release that runs.
+**After updating from 0.5, run "Add server" again on each server** to get the new actions, details and commands. Everything from before works until then. [How](README.md#already-connected-with-an-older-version)
 
 ### Added
 - **`sudo ./install.sh upgrade --main`** takes the newest version of `main`, also after a release.
-
-## Unreleased: update with one command
-
-### Added
-- **`sudo ./install.sh upgrade`** gets the newest version, shows what is new, asks and installs it. `upgrade --check` only looks. [How to update](README.md#update), also the first time from a version without this command.
+- **`sudo ./install.sh upgrade`** gets the newest release, shows what is new, asks and installs it. `upgrade --check` only looks. [How to update](README.md#update), also the first time from a version without this command.
 - **`sudo ./install.sh rollback`** undoes the last update, with the data from before it. It knows the version and the backup by itself.
 - `status` shows the commit that runs, and says when the folder has another version.
-
-### Changed
-- A backup name that doesn't exist is refused before the first question, with a list of the newest backups.
-- The installation guide no longer mixes updating and going back, and no longer says that there is no schedule for backups.
-
-## Unreleased: a hostname
-
-### Added
 - **Fleet behind your own reverse proxy,** such as Nginx Proxy Manager: `sudo ./install.sh install --hostname fleet.example.com`. Until now Fleet answered every name with "This address is not set up for Fleet" (421). Updates keep the name, and `--hostname none` removes it. [How to set it up](docs/UBUNTU-INSTALLATION.md#behind-a-reverse-proxy)
-
-## Unreleased: several at once
-
-### Added
 - **Several apps with one click.** Choose apps in the list of all apps, also on several servers, then restart, start, stop or update them. Each one shows how it went.
 - **Install on several servers at once.** An app that a server has already is left out there.
 - **Actions wait in line.** When a server is busy, the next action waits and starts by itself, also when someone works with `patfixit.sh` in a terminal there. It can be cancelled, and is given up after 6 hours. Restarting a server and switching it off never wait.
@@ -62,36 +24,9 @@
 - **What's new:** a link to the release notes of each of the 36 apps, next to Update and Install.
 - **A long download says how far it is**, every 10 seconds, instead of nothing for minutes.
 - API: `POST /operations/list`.
-
-### Changed
-- `POST /hosts/ID/operations` and `/install` answer `queued` where they said `busy` before.
-- **Run "Add server" again on each server with control** for the progress of downloads and for waiting on a terminal. Everything else works without it.
-
-### Not tested
-- Two real servers at once. This was tested with fake ones.
-
-## Unreleased: details, fixes and speed
-
-### Added
 - **Click a container** to see everything about it: how it is in one sentence, logs, health checks, what `systemctl` and `journalctl` say, what happened in the last 24 hours, and processes. Install, open, update and remove are there as well.
 - **Fix** next to each problem that Fleet can solve. It restarts what broke, or cleans up a full disk, then asks the server again and says whether it is fixed, with the log.
 - **Common commands** as buttons under Command line, for disk, services, logs, Docker, network and maintenance.
-
-### Changed
-- **Faster:** logs, details and the list of apps use the SSH connection that is open already, instead of a new one each time. The page of a server loads the 24-hour chart once a minute, not every 5 seconds, and large lists are compressed.
-- Each service that failed is a problem of its own now, so an alert about "Failed: a, b" comes once more in the new form.
-- API: the 24-hour history moved from `/hosts/ID` to `/hosts/ID/history`.
-- Fleet's program on servers is version 5. **Run "Add server" again on each server** for the details and the new commands.
-
-### Fixed
-- **Fleet and `patfixit.sh` could take over each other's apps** when they work in different folders on one server, such as `/root/patfixit` and `/home/USER/patfixit`. The new `patfixit.sh` leaves an app of another folder alone and says where it belongs. [How to get back to one folder](https://github.com/patfixit01-lab/patfixit-homelab/blob/main/docs/TROUBLESHOOTING.md#two-patfixit-folders-on-one-machine). **Run "Add server" again on each server with control** to get it.
-- "Add server" on a server that is connected already keeps the PatFixIt folder that Fleet uses there. Before, it could change to the folder of whoever ran it. To choose another one, run `sudo /usr/local/lib/patfixit-fleet/remove` first.
-- **Fleet and a person who runs `patfixit.sh` no longer change apps at the same time.** Both take one lock on the server. The second one stops at once, changes nothing, and says who is working. In Fleet the action then shows as failed, with that message in its output.
-- "Open to the network" and "Only on the server" leave an app of another PatFixIt folder alone.
-
-## Unreleased: control center
-
-### Added
 - The command center has tabs: **Apps, Install apps, Manage servers, Command line, Many servers, Discovery**. All buttons from before are still there.
 - **Install several apps in one go.** They go one after the other, and one that fails doesn't stop the rest.
 - **Open to the network** and **Only on the server** for each app. Portainer, Termix, Dockhand, Yacht, Dozzle, Glances, cAdvisor, Guacamole and Nginx Proxy Manager's admin page listen on their server only. Until now Fleet installed them without saying so, and without a way to open them.
@@ -100,69 +35,63 @@
 - 40 more apps are recognized, among them the 13 of the PatFixIt catalog that were not.
 - The SSH button finds Termix and Guacamole on your servers by itself.
 - A test on GitHub installs each of the 36 apps for real, on x86 and ARM, each week.
-
-### Changed
-- New installations of Fleet check the health of known apps without asking first. If you changed the discovery settings before, yours stay. No password is used.
-- Fleet's program on servers is version 4. **Run "Add server" again on each server** for the new actions. Its history and customer stay, and everything from before works until then.
-
-### Not tested
-- System updates on a real server with updates of Docker.
-
-## Unreleased: separate customers
-
-### Added
 - An admin chooses which customers each user sees. Servers, containers, actions, logs, changes and integrations of other customers don't exist for that user.
 - Customers can be renamed, and removed when they have no servers, under Users.
-
-### Changed
-- **New accounts see nothing until an admin chooses.** Accounts from before still see everything, so check them after the update.
-- Giving a server to another customer needs a new code from the authenticator app.
-- Database version 0006. An older Fleet doesn't start with it. To go back, restore the backup that the update made.
-
-### Limits
-- See [Security and operations](docs/SECURITY-AND-OPERATIONS.md#known-limits).
-
-## Unreleased: SSH button, clean-up
-
-### Added
 - An SSH button on each server. It opens your [Termix](https://github.com/Termix-SSH/Termix), and gives you the `ssh` command to copy. Set the address of Termix under Settings.
-
-### Changed
-- Old plans moved to `docs/archive`, because parts of them don't match the code any more.
-
-### Not tested
-- A real Termix. Fleet only opens its address.
-
-## Unreleased: nightly backups
-
-### Added
 - `install.sh schedule on`: a backup of Fleet each night. Each one is read back into a separate database before it counts. The last 14 stay.
 - `install.sh backup-target USER@MACHINE`: a copy goes to another machine over SSH, with a key that can only add files there.
 - An alert by Telegram or ntfy when a backup fails or is older than 50 hours. Admins see the last one on the overview.
-
-### Upgrade
-- The database doesn't change. Nothing is switched on by itself.
-
-### Not tested
-- A NAS as the other machine, and a large database.
-
-## Unreleased: safe updates
-
-### Fixed
-- **Backups from before a change of the database can be restored.** Until now `restore` refused them, also those that an update had just made.
-- An update stops before the first change when the server lost Fleet's address. Before, it replaced the running Fleet with one that couldn't start.
-- An update stops when the database doesn't answer, instead of going on without a backup.
-
-### Added
 - **An update that fails goes back by itself:** version, database, certificates and settings. One that was cut off is cleaned up at the next run.
 - `install --restore FILE` goes to another version and its data in one step.
 - A clear warning before Fleet moves to another address.
 
+### Changed
+- The app logs in to PostgreSQL as **`fleet_app`**, no longer as the owner of the database. It can read and write the data, but only add to the audit log, and can't change tables. The owner's password is not in the app's container any more.
+- A short container, `migrate`, brings the database up to date before the app starts.
+- The installer makes one new secret, `app_db_password`. Existing passwords and keys stay.
+- The images that Fleet is built from and runs on (Node, Python, PostgreSQL) are **pinned by digest**, so every installation gets the same ones. Newer ones come with an update of Fleet. The first update after this restarts the database once; data stays.
+- **`sudo ./install.sh upgrade` installs the newest release,** not the newest commit of `main`. While there is no release, it takes `main` as before. It never goes back to something older by itself. [How releases work](docs/RELEASES.md)
+- `status` names the release that runs.
+- A backup name that doesn't exist is refused before the first question, with a list of the newest backups.
+- The installation guide no longer mixes updating and going back, and no longer says that there is no schedule for backups.
+- `POST /hosts/ID/operations` and `/install` answer `queued` where they said `busy` before.
+- **Run "Add server" again on each server with control** for the progress of downloads and for waiting on a terminal. Everything else works without it.
+- **Faster:** logs, details and the list of apps use the SSH connection that is open already, instead of a new one each time. The page of a server loads the 24-hour chart once a minute, not every 5 seconds, and large lists are compressed.
+- Each service that failed is a problem of its own now, so an alert about "Failed: a, b" comes once more in the new form.
+- API: the 24-hour history moved from `/hosts/ID` to `/hosts/ID/history`.
+- Fleet's program on servers is version 5. **Run "Add server" again on each server** for the details and the new commands.
+- New installations of Fleet check the health of known apps without asking first. If you changed the discovery settings before, yours stay. No password is used.
+- **New accounts see nothing until an admin chooses.** Accounts from before still see everything, so check them after the update.
+- Giving a server to another customer needs a new code from the authenticator app.
+- Database version 0006. An older Fleet doesn't start with it. To go back, restore the backup that the update made.
+- Old plans moved to `docs/archive`, because parts of them don't match the code any more.
+
+### Fixed
+- **An "OK again" message was lost** when Telegram and ntfy could not be reached just then. It is now tried again until it arrives, like a "Problem" message.
+- **A running action was shown as failed** when the server could not read its progress once. Fleet now asks again. When it can never read it, the result is "not known" instead of "failed". Servers don't need to be connected again.
+- **Fleet and `patfixit.sh` could take over each other's apps** when they work in different folders on one server, such as `/root/patfixit` and `/home/USER/patfixit`. The new `patfixit.sh` leaves an app of another folder alone and says where it belongs. [How to get back to one folder](https://github.com/patfixit01-lab/patfixit-homelab/blob/main/docs/TROUBLESHOOTING.md#two-patfixit-folders-on-one-machine). **Run "Add server" again on each server with control** to get it.
+- "Add server" on a server that is connected already keeps the PatFixIt folder that Fleet uses there. Before, it could change to the folder of whoever ran it. To choose another one, run `sudo /usr/local/lib/patfixit-fleet/remove` first.
+- **Fleet and a person who runs `patfixit.sh` no longer change apps at the same time.** Both take one lock on the server. The second one stops at once, changes nothing, and says who is working. In Fleet the action then shows as failed, with that message in its output.
+- "Open to the network" and "Only on the server" leave an app of another PatFixIt folder alone.
+- **Backups from before a change of the database can be restored.** Until now `restore` refused them, also those that an update had just made.
+- An update stops before the first change when the server lost Fleet's address. Before, it replaced the running Fleet with one that couldn't start.
+- An update stops when the database doesn't answer, instead of going on without a backup.
+
 ### Upgrade
-- The database doesn't change.
+- This update changes the database (version 0006). It makes a backup first, and `sudo ./install.sh rollback` goes back with it.
+- The database restarts once.
+- Nightly backups are not switched on by themselves: `sudo ./install.sh schedule on`.
 - After an update that failed, its database stays as `fleet_failed` until the next one works. The last version stays as image `patfixit-fleet:previous`.
 
+### Limits
+- See [Security and operations](docs/SECURITY-AND-OPERATIONS.md#known-limits).
+
 ### Not tested
+- This update on a real server, and Fleet on an ARM64 server such as a Raspberry Pi.
+- Two real servers at once. This was tested with fake ones.
+- System updates on a real server with updates of Docker.
+- A real Termix. Fleet only opens its address.
+- A NAS as the other machine, and a large database.
 - A real power failure or a full disk during an update.
 - A large database. The copy needs as much free space as the database.
 
