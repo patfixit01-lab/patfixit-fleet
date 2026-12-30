@@ -36,9 +36,12 @@ jobs:
           sudo -u postgres createuser --superuser "$USER"
           createdb fleet_test
           FLEET_TEST_DATABASE_URL="postgresql+psycopg:///fleet_test" /tmp/venv/bin/python -m pytest -q
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24  # npm test runs TypeScript directly
       - name: Web app
         working-directory: web
-        run: npm ci && npm run build && npm audit --audit-level=high
+        run: npm ci && npm run build && npm test && npm audit --audit-level=high
       - name: Known flaws in Python packages
         run: pipx run pip-audit --require-hashes --disable-pip -r backend/requirements.lock
 

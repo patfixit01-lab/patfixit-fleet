@@ -168,3 +168,15 @@ def test_programs_still_run_here():
     for word in ("host", "containers"):
         r = subprocess.run([sys.executable, str(AGENT / "collect.py"), word], capture_output=True, check=True)
         assert json.loads(r.stdout)["v"] == 6
+
+
+# ------------------------------------------------- The health of a container that is not running
+@pytest.mark.parametrize(("code", "troubled"), [(0, False), (128, True)])
+def test_an_old_health_result_does_not_make_a_finished_job_a_problem(admin, join, db, code, troubled):  # noqa: F811
+    join()
+    h = db.get(Host, 1)
+    h.status, h.seen_at, h.system = "active", now(), {"disks": [], "agent": 6}
+    h.containers = {"docker": "ok", "containers": [{"name": "migrate", "image": "x", "state": "exited",
+                                                    "health": "unhealthy", "exit_code": code}]}
+    db.commit()
+    assert bool(admin.call("GET", "/hosts/1").json()["problems"]) is troubled

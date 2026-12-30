@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased: starting several actions at the same moment
+
+### Fixed
+- **An action could fail with "Something went wrong on the server"** when another one was started on several servers at the same moment. Nothing had run in that case. Now the second request waits for the first.
+
+## Unreleased: no alarm for a finished job
+
+### Fixed
+- **A container that is not running is no longer called unhealthy.** Docker keeps the last health result after a container ends, so Fleet's own database update showed as a critical problem although it had succeeded. A container that stopped with an error is still reported, now as a warning with its error number.
+
+## Unreleased: a Phone tab in the command center
+
+### Added
+- **Phone:** each server's problems and apps on one narrow page, with broken and offline apps first. Open an app with a tap, start or restart a container, read its logs, back up, and open Termix. Actions ask first and follow your role, as everywhere. Apps outside Docker can be opened here; control them on the Apps tab.
+
+## Unreleased: ask Fleet by Telegram
+
+### Added
+- **Ask your bot how things are:** `/status`, `/problems` and `/containers NAME`. It is off until you tick "Answer my questions" under Settings, Alerts. Only your own chat number gets an answer, and nothing can be changed from there. [How](README.md#ask-fleet-by-telegram)
+
+## Unreleased: see when alerts don't arrive
+
+### Added
+- **The overview and Settings, Alerts say when Telegram or ntfy refuses a message or can't be reached,** and since when. Until now this was only in Fleet's log. The notice goes away when a message arrives, or when you change that channel.
+
 ## Unreleased: the same address at two customers
 
 ### Changed

@@ -21,9 +21,9 @@ One command center for all your self-hosted servers, in the browser on a compute
 | **Fix** | Each problem that Fleet can solve has a Fix button. Afterwards Fleet asks the server again, and says "Fixed" or "didn't solve it", with the log |
 | **Apps** | Install any of the 36 apps in the [PatFixIt](https://github.com/patfixit01-lab/patfixit-homelab) catalog, several in one go. Open them to your network, update with automatic rollback, remove (data stays). Each app says how to log in the first time |
 | **Servers** | Back up and test the backup, check for and install system updates, run a check-up, clean up images, restart failed services, restart, switch off |
-| **Command center** | Tabs: Apps, Install apps, Manage servers, Command line, Many servers, Discovery. On many servers, updates go one server at a time and stop when one fails |
+| **Command center** | Tabs: Apps, Install apps, Manage servers, Command line, Many servers, Discovery, Phone. On many servers, updates go one server at a time and stop when one fails. **Phone** shows each server's problems and apps, broken ones first, with large buttons to open an app, start or restart a container, read its logs, back up and open Termix |
 | **Customers** | Group servers by customer, search, select a whole customer. Each user sees only the customers that an admin chose for them |
-| **Alerts** | Telegram and ntfy: when a problem stays, and when it is over. A ping to Uptime Kuma, so that you also hear when [Fleet itself is down](#hear-when-fleet-is-down) |
+| **Alerts** | Telegram and ntfy: when a problem stays, and when it is over. [Ask by Telegram](#ask-fleet-by-telegram) how the servers are. A ping to Uptime Kuma, so that you also hear when [Fleet itself is down](#hear-when-fleet-is-down) |
 | **API** | Tokens for your own scripts, read-only or with everyday actions. See [the API](docs/API.md) |
 | **People** | Password with one-time code, sign-up with approval, three roles, activity list and audit log |
 
@@ -192,6 +192,32 @@ To stop new requests, untick "People on this network can request an account" und
 Many networks use addresses such as `192.168.1.10`. Fleet keeps one server per address **for each customer**, so choose the customer on the **Add server** page. A join code only ever takes over a server of its own customer. So when you connect a customer's server again after installing it anew, choose the customer; without it, you get a second entry instead.
 
 **That alone does not let Fleet reach both.** Fleet connects to the address that the server reports, and from Fleet's network one address leads to one machine only. If both report the same one, Fleet checks each machine's SSH key, stops talking to the one it can't reach, and says so. To reach both, give each server an address of its own as Fleet sees it: a VPN on the server, such as Tailscale or WireGuard, does that. Routing two identical networks with address translation in a router is not enough, because the server still reports its local address.
+
+## Ask Fleet by Telegram
+
+The bot that sends you alerts can answer questions as well. Fleet asks Telegram for new messages, so no port is opened.
+
+1. Set up Telegram under **Settings**, **Alerts**, and check that **Send a test** arrives.
+2. Tick **Answer my questions** and press **Save Telegram**.
+3. Write `/help` to your bot. An answer takes a few seconds.
+4. For a menu in Telegram, send `/setcommands` to @BotFather, choose your bot, and send this as one message:
+
+```text
+status - All servers
+problems - What is wrong now
+containers - The containers of a server
+help - What I can tell you
+```
+
+| You write | Fleet answers |
+|---|---|
+| `/status` | Each server: online or not, processor, memory, containers running |
+| `/problems` | What is wrong now, worst first |
+| `/containers superz` | The containers of that server. A part of its name is enough |
+
+Dictated words such as "Status." work too. **Nothing can be changed or approved this way.** Only the person with the saved chat number gets an answer, for all customers, and only in the private chat with the bot, never in a group. Whoever can open that person's Telegram can ask too.
+
+Give Fleet a bot of its own: when another program reads the same bot's messages, Telegram lets only one of them. The page then says so.
 
 ## Hear when Fleet is down
 

@@ -1,13 +1,18 @@
 """The waiting line of each server, the same action for several apps on several servers, and release notes."""
 import fcntl
 import re
+import threading
+import time
 
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from fleet import catalog, operations
+from fleet import audit, catalog, operations
 from fleet.db import get_engine
+from fleet.main import app
 from fleet.models import AuditEntry
 
+from .conftest import BASE
 from .test_control import act, end_all, go, pi, play, stale  # noqa: F401  (fixtures)
 from .test_discovery import box, put
 from .test_msp import three  # noqa: F401
@@ -162,3 +167,30 @@ def test_release_notes_are_in_the_lists(admin, pi, db, monkeypatch):  # noqa: F8
         {"name": n, "category": "c", "description": "d", "deployed": False} for n in ("jellyfin", "mine")]})
     apps = admin.call("GET", "/hosts/1/apps").json()["apps"]
     assert [a["notes"] for a in apps] == ["https://github.com/jellyfin/jellyfin/releases", ""]
+
+
+def test_two_requests_at_once_do_not_block_each_other(admin, three, monkeypatch):  # noqa: F811
+    """One for servers 1 and 2, one for server 2 alone. Each held what the other needed, so one of them failed."""
+    began, write, answers = threading.Event(), audit.write, {}
+
+    def slow(db, actor, ip, action, target="", result="ok"):
+        write(db, actor, ip, action, target, result)
+        if target.endswith("apps.check") and not began.is_set():
+            began.set()  # server 1 is done. Now the other request comes in, before this one gets to server 2
+            time.sleep(0.5)
+    monkeypatch.setattr(operations.audit, "write", slow)
+
+    def ask(name, path, body):
+        b = TestClient(app, base_url=BASE, raise_server_exceptions=False, headers=dict(admin.http.headers),
+                       cookies=dict(admin.http.cookies))
+        answers[name] = b.post(f"/api/v1{path}", json=body)
+    several = threading.Thread(target=ask, args=(
+        "several", "/operations", {"action": "apps.check", "host_ids": [1, 2]}))
+    one = threading.Thread(target=ask, args=("one", "/hosts/2/operations", {"action": "apps.backup"}))
+    several.start()
+    assert began.wait(5)
+    one.start()
+    several.join(20)
+    one.join(20)
+    assert [answers["several"].status_code, answers["one"].status_code] == [202, 202]
+    assert not [x for x in answers["several"].json() if "error" in x]

@@ -32,6 +32,9 @@ router = APIRouter(prefix="/api/v1")
 EVERY, STAYS = 30, timedelta(minutes=2)  # shorter problems, such as a restart, are not worth a message
 CONTEXT = "alerts"
 PING_EVERY, PING_TIMEOUT = 60, 10  # seconds
+reading = {"problem": ""}  # why the bot can't read messages now, for the page
+TELEGRAM, TELEGRAM_LIMIT = "https://api.telegram.org", 4000  # characters of one message
+DELIVERY = "alerts_delivery"  # the setting with the channels that fail
 OWN = 0  # a problem of Fleet itself belongs to no server
 TOLD = {"backup": "backup_told", "certificate": "certificate_told"}  # which of those were told
 
@@ -39,6 +42,7 @@ TOLD = {"backup": "backup_told", "certificate": "certificate_told"}  # which of 
 class Channels(BaseModel):
     telegram_token: str = ""
     telegram_chat: str = ""
+    telegram_commands: bool = False  # answers questions of that one person
     ntfy_url: str = ""
     ntfy_token: str = ""
     ping_url: str = ""  # holds the monitor's secret, so it is never sent to the page
@@ -48,6 +52,7 @@ class ChannelsChange(BaseModel):
     """What is missing stays as it is. An empty text removes it."""
     telegram_token: str | None = Field(default=None, max_length=100)
     telegram_chat: str | None = Field(default=None, max_length=40)
+    telegram_commands: bool | None = None
     ntfy_url: str | None = Field(default=None, max_length=300)
     ntfy_token: str | None = Field(default=None, max_length=200)
     ping_url: str | None = Field(default=None, max_length=300)
@@ -56,6 +61,15 @@ class ChannelsChange(BaseModel):
 def load(db: Session) -> Channels:
     row = db.get(Setting, "alerts")
     return Channels.model_validate_json(decrypt(base64.b64decode(row.value), CONTEXT)) if row else Channels()
+
+
+def personal(c: Channels) -> bool:
+    """A chat with one person. In a group, everyone there could ask."""
+    return bool(c.telegram_token and re.fullmatch(r"[1-9]\d{0,19}", c.telegram_chat))
+
+
+def telegram_address(token: str, method: str) -> str:
+    return f"{TELEGRAM}/bot{token}/{method}"
 
 
 # ----------------------------------------------------------------------- Sending
@@ -75,8 +89,8 @@ def send(c: Channels, title: str, text: str, urgent: bool) -> list[str]:
     bad = []
     ways = {}
     if c.telegram_token and c.telegram_chat:
-        body = json.dumps({"chat_id": c.telegram_chat, "text": f"{title}\n{text}"[:4000]}).encode()
-        ways["Telegram"] = (f"https://api.telegram.org/bot{c.telegram_token}/sendMessage", body,
+        body = json.dumps({"chat_id": c.telegram_chat, "text": f"{title}\n{text}"[:TELEGRAM_LIMIT]}).encode()
+        ways["Telegram"] = (telegram_address(c.telegram_token, "sendMessage"), body,
                             {"Content-Type": "application/json"})
     if c.ntfy_url:
         headers = {"Title": title.encode("ascii", "replace").decode(), "Priority": "high" if urgent else "default"}
@@ -90,6 +104,41 @@ def send(c: Channels, title: str, text: str, urgent: bool) -> list[str]:
             bad.append(f"{name} answered with error {e.code}")
         except (OSError, ValueError) as e:
             bad.append(f"{name} can't be reached ({type(e).__name__})")
+    return bad
+
+
+# ------------------------------------------------------------- What did not arrive
+def delivery_after(known: dict[str, dict[str, str]], tried: list[str], bad: list[str],
+                   at: str) -> dict[str, dict[str, str]]:
+    """The failing channels after one try, such as {"ntfy": {"problem": "...", "since": at}}.
+
+    `known` is the same from before. `tried` are the channels of this try. Each text in `bad` starts with the
+    name of its channel. A channel that was not tried stays as it was.
+    """
+    failed = {text.split()[0]: text for text in bad}
+    state = {name: what for name, what in known.items() if name not in tried}
+    for name in tried:
+        if name in failed:
+            state[name] = {"problem": failed[name], "since": known.get(name, {}).get("since", at)}
+    return state
+
+
+def delivery(db: Session) -> dict[str, dict[str, str]]:
+    row = db.get(Setting, DELIVERY)
+    return dict(row.value) if row else {}
+
+
+def delivery_problems(db: Session) -> list[dict[str, str]]:
+    return [{"channel": name} | what for name, what in sorted(delivery(db).items())]
+
+
+def deliver(c: Channels, title: str, text: str, urgent: bool) -> list[str]:
+    """Sends, and remembers which channel did not take it, so that the page can say so."""
+    bad = send(c, title, text, urgent)
+    tried = [name for name, on in (("Telegram", c.telegram_token and c.telegram_chat), ("ntfy", c.ntfy_url)) if on]
+    with Session(get_engine()) as db:
+        db.merge(Setting(key=DELIVERY, value=delivery_after(delivery(db), tried, bad, now().isoformat())))
+        db.commit()
     return bad
 
 
@@ -200,7 +249,7 @@ def once() -> None:
                 mark_sent(keys, over)
         return
     for title, text, urgent, keys, over in messages:
-        bad = send(channels, title, text, urgent)
+        bad = deliver(channels, title, text, urgent)
         for b in bad:
             log.warning("alert not sent: %s", b)
         count = bool(channels.ntfy_url) + bool(channels.telegram_token and channels.telegram_chat)
@@ -221,8 +270,10 @@ async def supervise() -> None:
 @router.get("/alert-channels")
 def channels(s: Admin, db: Db) -> dict[str, Any]:
     c = load(db)
-    return {"telegram": bool(c.telegram_token), "telegram_chat": c.telegram_chat, "ntfy_url": c.ntfy_url,
-            "ntfy_token": bool(c.ntfy_token), "ping": bool(c.ping_url)}
+    return {"telegram": bool(c.telegram_token), "telegram_chat": c.telegram_chat,
+            "telegram_commands": c.telegram_commands,
+            "telegram_problem": reading["problem"] if c.telegram_commands else "", "ntfy_url": c.ntfy_url,
+            "ntfy_token": bool(c.ntfy_token), "ping": bool(c.ping_url), "delivery": delivery_problems(db)}
 
 
 def web_address(url: str) -> bool:
@@ -237,11 +288,18 @@ def web_address(url: str) -> bool:
 
 @router.patch("/alert-channels")
 def change(body: ChannelsChange, s: FreshAdmin, request: Request, db: Db) -> dict[str, Any]:
-    c = load(db).model_copy(update={k: v.strip() for k, v in body.model_dump(exclude_none=True).items()})
+    given = body.model_dump(exclude_none=True)
+    before = load(db)
+    c = before.model_copy(update={k: v.strip() if isinstance(v, str) else v for k, v in given.items()})
     if c.telegram_token and not re.fullmatch(r"\d{5,20}:[A-Za-z0-9_-]{30,60}", c.telegram_token):
         raise problem(422, "bad_token", "This is not a Telegram bot token. It looks like 123456:ABC...")
     if c.telegram_chat and not re.fullmatch(r"-?\d{1,20}|@[A-Za-z0-9_]{5,32}", c.telegram_chat):
         raise problem(422, "bad_chat", "The chat is a number, or a channel name with @.")
+    if c.telegram_commands and not personal(c):
+        if body.telegram_commands:
+            raise problem(422, "personal_chat", "Questions work only with a bot token and your own chat number, "
+                                                "not with a group or a channel.")
+        c.telegram_commands = False
     if c.ntfy_url:
         u = urlsplit(c.ntfy_url)
         good = u.scheme in ("http", "https") and u.hostname and not u.username and len(u.path) > 1
@@ -252,6 +310,10 @@ def change(body: ChannelsChange, s: FreshAdmin, request: Request, db: Db) -> dic
     if c.ping_url and not web_address(c.ping_url):
         raise problem(422, "bad_url", "Use the full push address of your monitor, starting with http:// or https://")
     db.merge(Setting(key="alerts", value=base64.b64encode(encrypt(c.model_dump_json(), CONTEXT)).decode()))
+    stale = {name for name, changed in (
+        ("Telegram", (before.telegram_token, before.telegram_chat) != (c.telegram_token, c.telegram_chat)),
+        ("ntfy", (before.ntfy_url, before.ntfy_token) != (c.ntfy_url, c.ntfy_token))) if changed}
+    db.merge(Setting(key=DELIVERY, value={k: v for k, v in delivery(db).items() if k not in stale}))
     audit.write(db, s.user.username, client_ip(request), "alerts.change")
     db.commit()
     return channels(s, db)
@@ -263,7 +325,7 @@ def test(s: Admin, db: Db) -> None:
     if not (c.ntfy_url or c.ping_url or (c.telegram_token and c.telegram_chat)):
         raise problem(409, "no_channel", "Set up Telegram, ntfy or the ping first.")
     db.rollback()
-    bad = send(c, "PatFixIt Fleet", "This is a test. Alerts arrive here.", False)
+    bad = deliver(c, "PatFixIt Fleet", "This is a test. Alerts arrive here.", False)
     if c.ping_url and (failed := ping(c.ping_url)):
         bad.append(failed)
     if bad:

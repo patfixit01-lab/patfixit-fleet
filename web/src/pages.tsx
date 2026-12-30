@@ -44,6 +44,7 @@ export function OverviewPage({ me }: { me: Me }) {
             tone={s.problems ? "bad" : ""} />
         </div>
       )}
+      {data?.delivery?.map((x) => <Notice key={x.channel}>{`Alerts are not arriving: ${x.problem}, first ${ago(x.since)}. See Settings, Alerts.`}</Notice>)}
       {data?.certificate?.problem && <Notice>{data.certificate.problem}</Notice>}
       {data?.backup?.problem && <Notice>{`Fleet's own backup: ${data.backup.problem}`}</Notice>}
       {data?.backup && !data.backup.problem && <p><small>{!data.backup.on

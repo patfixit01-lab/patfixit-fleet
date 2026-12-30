@@ -486,9 +486,16 @@ def allowed(name: str, target: str, c: Caller) -> Action:
     return a
 
 
+def lock_hosts(db: Session, host_ids: list[int]) -> None:
+    """One request at a time for each server. Always in the same order, and all of them before the first entry in the
+    audit log: that entry holds a lock too, so two requests could otherwise wait for each other until one fails."""
+    for host_id in sorted(set(host_ids)):
+        db.execute(text("SELECT pg_advisory_xact_lock(7777005, :h)"), {"h": host_id})
+
+
 def create(db: Session, h: Host, c: Caller, ip: str, action: str, target: str = "", batch: str = "",
            place: int = 0) -> Operation:
-    db.execute(text("SELECT pg_advisory_xact_lock(7777005, :h)"), {"h": h.id})
+    lock_hosts(db, [h.id])
     before = list(db.scalars(select(Operation).where(Operation.host_id == h.id,
                                                      Operation.status.in_(("queued", "running")))))
     if before and action in NEVER_WAIT:
@@ -527,7 +534,7 @@ def start_on_several(body: Several, c: Reader, request: Request, db: Db) -> list
         raise problem(422, "one_by_one", "This action can only be started on one server at a time.")
     allowed(body.action, "", c)
     batch, answers = uuid.uuid4().hex, []
-    # Always the same order, so that two requests can't wait for each other.
+    lock_hosts(db, body.host_ids)
     for place, host_id in enumerate(sorted(set(body.host_ids))):
         try:
             h = controlled(db, host_id, c)
@@ -549,7 +556,7 @@ def start_a_list(body: ListOf, c: Reader, request: Request, db: Db) -> list[dict
         raise problem(422, "one_by_one", "This action can only be started for one app at a time.")
     a = allowed(body.action, body.items[0].target, c)
     batch, answers = uuid.uuid4().hex, []
-    # Server by server, always in the same order, so that two requests can't wait for each other.
+    lock_hosts(db, [i.host_id for i in body.items])
     wanted = sorted(dict.fromkeys((i.host_id, i.target) for i in body.items), key=lambda i: i[0])
     for place, (host_id, target) in enumerate(wanted):
         try:
