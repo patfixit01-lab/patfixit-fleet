@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: starting several actions at the same moment
+
+### Fixed
+- **An action could fail with "Something went wrong on the server"** when another one was started on several servers at the same moment. Nothing had run in that case. Now the second request waits for the first.
+
 ## Unreleased: no alarm for a finished job
 
 ### Fixed
