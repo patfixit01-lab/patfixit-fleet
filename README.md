@@ -21,7 +21,7 @@ One command center for all your self-hosted servers, in the browser on a compute
 | **Fix** | Each problem that Fleet can solve has a Fix button. Afterwards Fleet asks the server again, and says "Fixed" or "didn't solve it", with the log |
 | **Apps** | Install any of the 36 apps in the [PatFixIt](https://github.com/patfixit01-lab/patfixit-homelab) catalog, several in one go. Open them to your network, update with automatic rollback, remove (data stays). Each app says how to log in the first time |
 | **Servers** | Back up and test the backup, check for and install system updates, run a check-up, clean up images, restart failed services, restart, switch off |
-| **Command center** | Tabs: Apps, Install apps, Manage servers, Command line, Many servers, Discovery. On many servers, updates go one server at a time and stop when one fails |
+| **Command center** | Tabs: Apps, Install apps, Manage servers, Command line, Many servers, Discovery, Phone. On many servers, updates go one server at a time and stop when one fails. **Phone** shows each server's problems and apps, broken ones first, with large buttons to open an app, start or restart a container, read its logs, back up and open Termix |
 | **Customers** | Group servers by customer, search, select a whole customer. Each user sees only the customers that an admin chose for them |
 | **Alerts** | Telegram and ntfy: when a problem stays, and when it is over. A ping to Uptime Kuma, so that you also hear when [Fleet itself is down](#hear-when-fleet-is-down) |
 | **API** | Tokens for your own scripts, read-only or with everyday actions. See [the API](docs/API.md) |

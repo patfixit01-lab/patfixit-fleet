@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: a Phone tab in the command center
+
+### Added
+- **Phone:** each server's problems and apps on one narrow page, with broken and offline apps first. Open an app with a tap, start or restart a container, read its logs, back up, and open Termix. Actions ask first and follow your role, as everywhere. Apps outside Docker can be opened here; control them on the Apps tab.
+
 ## Unreleased: the same address at two customers
 
 ### Changed

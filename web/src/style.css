@@ -300,3 +300,10 @@ div.tabs button[aria-selected="true"] { color: var(--text); box-shadow: inset 0 
 .chosen { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: 0 0 1rem; padding: .75rem .9rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--panel); }
 .chosen.went { position: static; display: block; }
 .several { max-height: 14rem; overflow: auto; margin: 0; padding-left: 1.2rem; overflow-wrap: anywhere; }
+
+/* The Phone tab: one row per app, large enough for a thumb. */
+.phone ul { list-style: none; margin: .5rem 0 1rem; padding: 0; }
+.phone li { padding: .4rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.phone .line { display: flex; align-items: center; gap: .6rem; }
+.phone .line .what { flex: 1; min-width: 0; }
+.phone .line small { display: block; color: var(--dim); }
