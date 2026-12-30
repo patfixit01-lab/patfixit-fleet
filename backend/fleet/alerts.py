@@ -32,6 +32,8 @@ router = APIRouter(prefix="/api/v1")
 EVERY, STAYS = 30, timedelta(minutes=2)  # shorter problems, such as a restart, are not worth a message
 CONTEXT = "alerts"
 PING_EVERY, PING_TIMEOUT = 60, 10  # seconds
+reading = {"problem": ""}  # why the bot can't read messages now, for the page
+TELEGRAM, TELEGRAM_LIMIT = "https://api.telegram.org", 4000  # characters of one message
 OWN = 0  # a problem of Fleet itself belongs to no server
 TOLD = {"backup": "backup_told", "certificate": "certificate_told"}  # which of those were told
 
@@ -39,6 +41,7 @@ TOLD = {"backup": "backup_told", "certificate": "certificate_told"}  # which of 
 class Channels(BaseModel):
     telegram_token: str = ""
     telegram_chat: str = ""
+    telegram_commands: bool = False  # answers questions of that one person
     ntfy_url: str = ""
     ntfy_token: str = ""
     ping_url: str = ""  # holds the monitor's secret, so it is never sent to the page
@@ -48,6 +51,7 @@ class ChannelsChange(BaseModel):
     """What is missing stays as it is. An empty text removes it."""
     telegram_token: str | None = Field(default=None, max_length=100)
     telegram_chat: str | None = Field(default=None, max_length=40)
+    telegram_commands: bool | None = None
     ntfy_url: str | None = Field(default=None, max_length=300)
     ntfy_token: str | None = Field(default=None, max_length=200)
     ping_url: str | None = Field(default=None, max_length=300)
@@ -56,6 +60,15 @@ class ChannelsChange(BaseModel):
 def load(db: Session) -> Channels:
     row = db.get(Setting, "alerts")
     return Channels.model_validate_json(decrypt(base64.b64decode(row.value), CONTEXT)) if row else Channels()
+
+
+def personal(c: Channels) -> bool:
+    """A chat with one person. In a group, everyone there could ask."""
+    return bool(c.telegram_token and re.fullmatch(r"[1-9]\d{0,19}", c.telegram_chat))
+
+
+def telegram_address(token: str, method: str) -> str:
+    return f"{TELEGRAM}/bot{token}/{method}"
 
 
 # ----------------------------------------------------------------------- Sending
@@ -75,8 +88,8 @@ def send(c: Channels, title: str, text: str, urgent: bool) -> list[str]:
     bad = []
     ways = {}
     if c.telegram_token and c.telegram_chat:
-        body = json.dumps({"chat_id": c.telegram_chat, "text": f"{title}\n{text}"[:4000]}).encode()
-        ways["Telegram"] = (f"https://api.telegram.org/bot{c.telegram_token}/sendMessage", body,
+        body = json.dumps({"chat_id": c.telegram_chat, "text": f"{title}\n{text}"[:TELEGRAM_LIMIT]}).encode()
+        ways["Telegram"] = (telegram_address(c.telegram_token, "sendMessage"), body,
                             {"Content-Type": "application/json"})
     if c.ntfy_url:
         headers = {"Title": title.encode("ascii", "replace").decode(), "Priority": "high" if urgent else "default"}
@@ -221,7 +234,9 @@ async def supervise() -> None:
 @router.get("/alert-channels")
 def channels(s: Admin, db: Db) -> dict[str, Any]:
     c = load(db)
-    return {"telegram": bool(c.telegram_token), "telegram_chat": c.telegram_chat, "ntfy_url": c.ntfy_url,
+    return {"telegram": bool(c.telegram_token), "telegram_chat": c.telegram_chat,
+            "telegram_commands": c.telegram_commands,
+            "telegram_problem": reading["problem"] if c.telegram_commands else "", "ntfy_url": c.ntfy_url,
             "ntfy_token": bool(c.ntfy_token), "ping": bool(c.ping_url)}
 
 
@@ -237,11 +252,17 @@ def web_address(url: str) -> bool:
 
 @router.patch("/alert-channels")
 def change(body: ChannelsChange, s: FreshAdmin, request: Request, db: Db) -> dict[str, Any]:
-    c = load(db).model_copy(update={k: v.strip() for k, v in body.model_dump(exclude_none=True).items()})
+    given = body.model_dump(exclude_none=True)
+    c = load(db).model_copy(update={k: v.strip() if isinstance(v, str) else v for k, v in given.items()})
     if c.telegram_token and not re.fullmatch(r"\d{5,20}:[A-Za-z0-9_-]{30,60}", c.telegram_token):
         raise problem(422, "bad_token", "This is not a Telegram bot token. It looks like 123456:ABC...")
     if c.telegram_chat and not re.fullmatch(r"-?\d{1,20}|@[A-Za-z0-9_]{5,32}", c.telegram_chat):
         raise problem(422, "bad_chat", "The chat is a number, or a channel name with @.")
+    if c.telegram_commands and not personal(c):
+        if body.telegram_commands:
+            raise problem(422, "personal_chat", "Questions work only with a bot token and your own chat number, "
+                                                "not with a group or a channel.")
+        c.telegram_commands = False
     if c.ntfy_url:
         u = urlsplit(c.ntfy_url)
         good = u.scheme in ("http", "https") and u.hostname and not u.username and len(u.path) > 1

@@ -218,7 +218,8 @@ def test_no_late_ok_again_without_a_channel(admin, three, inbox, db):
 def test_channel_secrets_stay_secret(admin, three, add_user, db, monkeypatch):
     token = "123456789:" + "A" * 35
     r = admin.call("PATCH", "/alert-channels", {"telegram_token": token, "telegram_chat": "-100123"})
-    nothing_else = {"ntfy_url": "", "ntfy_token": False, "ping": False}
+    nothing_else = {"telegram_commands": False, "telegram_problem": "",
+                    "ntfy_url": "", "ntfy_token": False, "ping": False}
     assert r.json() == {"telegram": True, "telegram_chat": "-100123"} | nothing_else
     db.expire_all()
     assert token not in json.dumps(db.get(Setting, "alerts").value)

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: ask Fleet by Telegram
+
+### Added
+- **Ask your bot how things are:** `/status`, `/problems` and `/containers NAME`. It is off until you tick "Answer my questions" under Settings, Alerts. Only your own chat number gets an answer, and nothing can be changed from there. [How](README.md#ask-fleet-by-telegram)
+
 ## Unreleased: the same address at two customers
 
 ### Changed

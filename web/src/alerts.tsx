@@ -3,17 +3,20 @@ import { api } from "./api";
 import { adminApi } from "./fresh";
 import { Field, Form, message, Notice, useLoad } from "./ui";
 
-interface Channels { telegram: boolean; telegram_chat: string; ntfy_url: string; ntfy_token: boolean; ping: boolean }
+interface Channels {
+  telegram: boolean; telegram_chat: string; telegram_commands: boolean; telegram_problem: string; ntfy_url: string; ntfy_token: boolean; ping: boolean;
+}
 
 export function Alerts() {
   const { data, error, reload } = useLoad<Channels>("/alert-channels");
   const [token, setToken] = useState("");
   const [chat, setChat] = useState("");
+  const [commands, setCommands] = useState(false);
   const [url, setUrl] = useState("");
   const [ntfy, setNtfy] = useState("");
   const [ping, setPing] = useState("");
   const [told, setTold] = useState<{ kind: "good" | "bad"; text: string }>();
-  useEffect(() => { if (data) { setChat(data.telegram_chat); setUrl(data.ntfy_url); } }, [data]);
+  useEffect(() => { if (data) { setChat(data.telegram_chat); setCommands(data.telegram_commands); setUrl(data.ntfy_url); } }, [data]);
   const save = async (body: object) => {
     setTold(undefined);
     await adminApi("PATCH", "/alert-channels", body);
@@ -37,11 +40,14 @@ export function Alerts() {
       <div className="columns">
         <section>
           <h3>Telegram</h3>
-          <Form submit="Save Telegram" action={() => save({ telegram_chat: chat, ...(token ? { telegram_token: token } : {}) })}>
+          <Form submit="Save Telegram" action={() => save({ telegram_chat: chat, telegram_commands: commands, ...(token ? { telegram_token: token } : {}) })}>
             <Field label="Bot token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)}
               hint={data?.telegram ? "Saved. Type a new one to replace it." : "Make a bot with @BotFather in Telegram."} />
             <Field label="Chat number" value={chat} onChange={(e) => setChat(e.target.value)} hint="Write to your bot first. @userinfobot shows your number." />
+            <label className="check"><input type="checkbox" checked={commands} onChange={(e) => setCommands(e.target.checked)} />
+              <span>Answer my questions<small>Write /status, /problems or /containers to your bot. Only this chat number gets an answer, and nothing can be changed from there.</small></span></label>
           </Form>
+          {data?.telegram_problem && <Notice>{data.telegram_problem}</Notice>}
           {data?.telegram && <button className="link" onClick={() => off({ telegram_token: "", telegram_chat: "" })}>Switch Telegram off</button>}
         </section>
         <section>
