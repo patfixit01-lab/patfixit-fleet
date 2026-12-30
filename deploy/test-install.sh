@@ -223,6 +223,10 @@ sudo /tmp/fleet/install.sh install --yes > /dev/null
 [[ $(runs) == "$first" ]] || fail "the installed commit is not known"
 refuses sudo /tmp/fleet/install.sh rollback --yes
 [[ $(sudo /tmp/fleet/install.sh upgrade --yes) == *"up to date"* ]] || fail "sees an update that isn't there"
+sudo /tmp/fleet/install.sh upgrade --yes --hostname fleet.example.com > /dev/null
+[[ $(answer fleet.example.com) == 200 && $(runs) == "$first" ]] || fail "an upgrade without a new version lost the name"
+sudo /tmp/fleet/install.sh upgrade --yes --hostname none > /dev/null
+[[ $(answer fleet.example.com) == 421 ]] || fail "an upgrade without a new version did not remove the name"
 echo "# newer" >> /tmp/fleet/backend/fleet/__init__.py; up commit -qam second; up push -q origin main; second=$(up rev-parse HEAD)
 up checkout -q --detach "$first"  # as after looking at an old version
 sudo /tmp/fleet/install.sh upgrade --check | tee /tmp/out

@@ -139,7 +139,7 @@ This is optional. Fleet refuses names it doesn't know, so tell it the name first
 sudo ./install.sh install --hostname fleet.example.com
 ```
 
-Fleet still answers on its address as well. Updates keep the name. `--hostname none` removes it.
+Fleet still answers on its address as well. Updates keep the name. `--hostname none` removes it. `upgrade --hostname` does the same, also when there is no newer version.
 
 In Nginx Proxy Manager, make the access list first, then the proxy host:
 
@@ -174,5 +174,8 @@ Docker stays installed in both cases.
 | "Starting Fleet failed" | `sudo ./install.sh logs` |
 | Opens on the server, but not from your computer | A firewall in between. Docker opens its ports past `ufw`, so `ufw` is rarely the reason |
 | "This address is not set up for Fleet" (421) | You opened a name that Fleet doesn't know. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
+| A name that worked gives 421 again | `sudo ./install.sh status` shows the name under `Hostname`. If it is missing, set it again with `--hostname`. A name that you wrote into `deploy/docker-compose.yml` by hand isn't kept |
+| "Unknown option: --hostname" | The folder has an old installer. Update it [by hand](#update) once, with `--hostname NAME` after `install` |
+| `git pull` stops because of local changes | See them with `git diff`. Keep them with `git diff > ~/fleet-edits.patch`, then drop them with `git checkout -- FILE` and pull again |
 | 502 behind a reverse proxy | Set the scheme to `https` in the proxy |
 | Locked out | `sudo ./install.sh reset-user NAME` |

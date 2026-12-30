@@ -288,7 +288,7 @@ It knows the version and the backup from before the last `upgrade`. More in [the
 | "Port 7777 is in use already" | The message names the program. Stop it, or use another machine |
 | The page doesn't open | Same network or VPN? Then `sudo ./install.sh status` |
 | Certificate warning | Step 3 is missing on this device, or the server got a new address |
-| "This address is not set up for Fleet" | Use exactly the address from step 2 |
+| "This address is not set up for Fleet" | Use exactly the address from step 2. For a name of your own, [tell Fleet that name](docs/UBUNTU-INSTALLATION.md#behind-a-reverse-proxy) |
 | "Too many attempts" | Wait 15 minutes |
 | "The server refuses Fleet's key" | Is `AllowUsers` or `AllowGroups` set in its SSH settings? Add `patfixit-fleet` |
 | A new server stays "No answer over SSH" | Its firewall has to allow SSH from Fleet's address |

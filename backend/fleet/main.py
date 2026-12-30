@@ -56,7 +56,8 @@ def blocked(request: Request) -> JSONResponse | None:
     if request.url.path in ("/healthz", "/readyz") and name in ("127.0.0.1", "localhost"):
         return None
     if name not in get_settings().allowed_hosts:  # stops DNS rebinding
-        return error(421, "wrong_address", "This address is not set up for Fleet.")
+        return error(421, "wrong_address", "This address is not set up for Fleet. If it is a name of your own, "
+                     "run this on Fleet's server: sudo ./install.sh install --hostname THE-NAME")
     if request.method not in ("GET", "HEAD"):
         # Another website can't send this header or fake its origin.
         origin = request.headers.get("origin")
