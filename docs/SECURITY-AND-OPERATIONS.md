@@ -108,10 +108,10 @@ On servers, "Clean up images" deletes images that no container uses, and keeps t
 - **Customers are kept apart by the program, not yet by the database.** Every query for a user goes through one function (`own` in `auth.py`), and a test fails for each new route that nobody checked. A mistake there would still show something, because a second lock in the database (row-level security) is not built yet.
 - Admins and API tokens see all customers. A user has the same role for all customers they see.
 - The history of a server moves with it when you give it to another customer.
-- Two customers can't both have a server with the same address, for example 192.168.1.10.
+- Two customers can each have a server with the same address, for example 192.168.1.10, but Fleet reaches only one of them. The other needs an address of its own, for example [over a VPN](../README.md#two-customers-with-the-same-addresses).
 - Devices without a server, and servers without a customer, are shown only to people who see everything.
 - "Switch off server" can't tell when it is safe to unplug.
-- Fleet's copy of `patfixit.sh` is updated when you connect a server again, not by itself.
+- Fleet's copy of `patfixit.sh` on a server never updates by itself. It changes when you connect the server again, or with [an update that you signed and approved](SERVER-UPDATES.md).
 - Fleet itself and all servers have to be reachable over IPv4.
 - There is no alert for failed logins yet. Look in the audit log.
 - Nobody but the author has reviewed this code. Do that before Fleet gets access to real servers.
