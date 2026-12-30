@@ -5,12 +5,13 @@ import { Live, Notes, Question, Status } from "./control";
 import { AppPage, FixPage } from "./details";
 import { DiscoveryPanel } from "./discovery";
 import { useFreshCode } from "./fresh";
+import { Phone } from "./phone";
 import { type Ask, CommandLine, Everything } from "./running";
 import { Details, State } from "./servers";
 import { ManyServers, NAMES } from "./several";
 import { Form, message, Notice, useLoad } from "./ui";
 
-const TABS = { apps: "Apps", install: "Install apps", manage: "Manage servers", line: "Command line", many: "Many servers", found: "Discovery" };
+const TABS = { apps: "Apps", install: "Install apps", manage: "Manage servers", line: "Command line", many: "Many servers", found: "Discovery", phone: "Phone" };
 type Tab = keyof typeof TABS;
 const usable = (h: Host) => h.control && h.status === "active" && h.online;
 
@@ -66,6 +67,7 @@ export function CommandCenter({ me, detail }: { me: Me; detail: string }) {
       {tab === "line" && hosts && (ready.length ? <CommandLine hosts={ready} ask={ask} /> : none)}
       {tab === "many" && <ManyServers key={detail} start={NAMES.includes(detail) ? detail : ""} />}
       {tab === "found" && <DiscoveryPanel />}
+      {tab === "phone" && hosts && running.data && (hosts.length ? <Phone hosts={hosts} rows={running.data} can={can} ask={ask} /> : none)}
     </>
   );
 }
