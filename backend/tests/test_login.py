@@ -125,7 +125,9 @@ def test_other_websites_are_refused(browser, setup_code):
     body = {"username": "boss", "password": PASSWORD, "setup_code": setup_code}
     assert b.call("POST", "/setup", body, headers={"origin": "https://evil.example"}).status_code == 403
     assert b.call("POST", "/setup", body, headers={"x-fleet": ""}).status_code == 403
-    assert b.call("GET", "/state", headers={"host": "evil.example"}).status_code == 421
+    wrong = b.call("GET", "/state", headers={"host": "evil.example"})
+    assert wrong.status_code == 421 and wrong.json()["code"] == "wrong_address"
+    assert "install --hostname" in wrong.json()["message"] and "evil" not in wrong.text
 
 
 def test_hostname_behind_a_proxy(browser, setup_code):

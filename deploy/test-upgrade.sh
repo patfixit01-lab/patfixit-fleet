@@ -96,6 +96,26 @@ server "$a"; mv "$T/origin.git" "$T/gone.git"; upgrade --yes
 [[ $code == 1 && $(runs) == "$a" && $(here rev-parse HEAD) == "$a" ]] || fail "something changed"
 mv "$T/gone.git" "$T/origin.git"
 
+step "A hostname is set as well when Fleet is up to date"
+named() { sed -n 's/^FLEET_HOSTNAME=//p' "$FLEET_DIR/fleet.env"; }
+server "$d"; upgrade --main --check --hostname fleet.example.com
+[[ $code == 0 && -z $(named) ]] || fail "--check changed something"
+says "up to date"; says "upgrade --main --hostname fleet.example.com"; grep -q INSTALLED "$T/out" && fail "--check installed something"
+upgrade --main --hostname fleet.example.com
+[[ $code == 3 ]] || fail "exit code $code after a no"; grep -q INSTALLED "$T/out" && fail "a no installed something"
+upgrade --main --yes --hostname fleet.example.com
+[[ $code == 0 && $(runs) == "$d" ]] || fail "exit code $code"; says "INSTALLED install --yes --hostname fleet.example.com"
+echo FLEET_HOSTNAME=fleet.example.com >> "$FLEET_DIR/fleet.env"
+for same in "" "--hostname fleet.example.com"; do
+    # shellcheck disable=SC2086  # two words, or none
+    upgrade --main --yes $same; says "up to date"; grep -q INSTALLED "$T/out" && fail "the same name was installed again"
+done
+upgrade --main --yes --hostname none; says "INSTALLED install --yes --hostname none"
+server "$d"; upgrade --main --yes --hostname none; says "up to date"; grep -q INSTALLED "$T/out" && fail "removed a name that wasn't there"
+server "$a"; upgrade --main --yes --hostname fleet.example.com; says "INSTALLED install --yes --hostname fleet.example.com"
+server "$d"; upgrade --yes --hostname fleet.example.com  # newer than the newest release
+says "upgrade --main --hostname fleet.example.com"; grep -q INSTALLED "$T/out" && fail "it went back to an older version"
+
 step "--main goes with upgrade only"
 code=0; bash "$T/server/under-test.sh" status --main > "$T/out" 2>&1 || code=$?
 [[ $code == 2 ]] || fail "exit code $code"

@@ -398,7 +398,9 @@ cmd_install() {
 
 cmd_upgrade() {
     need_install; need_clean_source
-    local branch now tip target from base new release="" name
+    local branch now tip target from base new release="" name again saved
+    again="sudo ./install.sh upgrade$([[ $MAIN == false ]] || echo " --main")${NAME:+ --hostname $NAME}"
+    saved=$(sed -n 's/^FLEET_HOSTNAME=//p' "$ENV_FILE")
     branch=$(src_git symbolic-ref -q --short HEAD || true)
     [[ -z $branch || $branch == main ]] || die "$SRC is on the branch $branch. Updates come from main: git switch main"
     # --prune: a release that was withdrawn is gone here as well
@@ -415,14 +417,19 @@ cmd_upgrade() {
     if [[ $from == "$target" ]]; then
         # After looking at an old version, the folder can still be there.
         if [[ $CHECK == false && ( $now != "$target" || ( -z $release && -z $branch ) ) ]]; then get_version; fi
-        say "Fleet is up to date ($name)."; return
+        say "Fleet is up to date ($name)."
+        [[ ${NAME:-none} != "${saved:-none}" ]] || return 0
+        if [[ $CHECK == true ]]; then say "The hostname would change from ${saved:-none} to ${NAME:-none}. To do that: $again"; return; fi
+        # The same version again, because only an installation writes the settings and starts Fleet with them.
+        ask "Change the hostname from ${saved:-none} to ${NAME:-none}? It makes a backup first, and Fleet is away for a moment."
+        exec bash "$SRC/install.sh" install --yes --hostname "${NAME:-none}"
     fi
     [[ -z $from ]] || src_git cat-file -e "$from^{commit}" 2>/dev/null || from=""
     # Never back to something older by itself: its program may not understand the database of now.
     base=${from:-$now}
     if [[ $base != "$target" ]] && ! src_git merge-base --is-ancestor "$base" "$target"; then
         say "${from:+Runs now: ${from:0:7}. }That is newer than the newest release, $name, so nothing was changed."
-        say "For the newest version of main: sudo ./install.sh upgrade --main"
+        say "For the newest version of main: sudo ./install.sh upgrade --main${NAME:+ --hostname $NAME}"
         return
     fi
     if [[ -n $from ]]; then
@@ -432,7 +439,7 @@ cmd_upgrade() {
         [[ $(wc -l <<< "$new") -le 20 ]] || echo "  ... and more"
     else say "Fleet doesn't know yet which commit runs here. The newest is $name."; fi
     say "Details: https://github.com/patfixit01-lab/patfixit-fleet/blob/main/CHANGELOG.md"
-    if [[ $CHECK == true ]]; then say "To install it: sudo ./install.sh upgrade$([[ $MAIN == false ]] || echo " --main")"; return; fi
+    if [[ $CHECK == true ]]; then say "To install it: $again"; return; fi
     ask "Update now? It makes a backup first. Fleet is away for a moment, and goes back by itself if the update fails."
     get_version
     # The new version brings its own installer, so that one goes on from here.
@@ -635,7 +642,7 @@ PatFixIt Fleet
 
 Options:
   --address IP       address to listen on (default: this server's own)
-  --hostname NAME    with install: also answer to this name, for a reverse proxy. Updates keep it; "none" removes it
+  --hostname NAME    with install or upgrade: also answer to this name, for a reverse proxy. Updates keep it; "none" removes it
   --restore FILE     with install: use the data in this backup. For going to another version and its data at once
   --yes              don't ask (never enough to delete data)
   --any-os           try on something other than Ubuntu 22.04, 24.04 or 26.04

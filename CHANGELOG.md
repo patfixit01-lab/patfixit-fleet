@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased: a hostname that is not lost
+
+### Fixed
+- **`upgrade --hostname NAME` did nothing when Fleet was up to date.** It said so and left the name out. Now it asks, sets the name and starts Fleet again.
+- **"This address is not set up for Fleet" now says what to do,** and the [troubleshooting list](docs/UBUNTU-INSTALLATION.md#troubleshooting) covers a name that was lost, an old installer and local changes.
+
 ## Unreleased: command tools, and no false alarm for a local app
 
 ### Added
