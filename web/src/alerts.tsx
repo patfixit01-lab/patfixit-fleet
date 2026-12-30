@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, type Delivery } from "./api";
 import { adminApi } from "./fresh";
-import { Field, Form, message, Notice, useLoad } from "./ui";
+import { ago, Field, Form, message, Notice, useLoad } from "./ui";
 
 interface Channels {
   telegram: boolean; telegram_chat: string; telegram_commands: boolean; telegram_problem: string; ntfy_url: string; ntfy_token: boolean; ping: boolean;
+  delivery: Delivery[];
 }
 
 export function Alerts() {
@@ -26,6 +27,7 @@ export function Alerts() {
   const test = async () => {
     try { await api("POST", "/alert-channels/test"); setTold({ kind: "good", text: "Sent. It should arrive in a few seconds." }); }
     catch (e) { setTold({ kind: "bad", text: message(e) }); }
+    await reload();
   };
   const on = data && (data.ntfy_url || data.ping || (data.telegram && data.telegram_chat));
   const alerts = data && (data.ntfy_url || (data.telegram && data.telegram_chat));
@@ -35,6 +37,7 @@ export function Alerts() {
       <p>You get a message when a problem lasts longer than 2 minutes, and one when it is over: a server is offline, a disk is full, a container is unhealthy.</p>
       <Notice>{error}</Notice>
       <Notice kind={told?.kind}>{told?.text}</Notice>
+      {data?.delivery.map((x) => <Notice key={x.channel}>{`${x.channel} is not getting your alerts: ${x.problem}, first ${ago(x.since)}.`}</Notice>)}
       {data && !alerts && <p>No alerts are sent yet. Set up Telegram or ntfy.</p>}
       {on && <button onClick={test}>Send a test</button>}
       <div className="columns">

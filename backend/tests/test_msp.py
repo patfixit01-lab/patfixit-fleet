@@ -219,7 +219,7 @@ def test_channel_secrets_stay_secret(admin, three, add_user, db, monkeypatch):
     token = "123456789:" + "A" * 35
     r = admin.call("PATCH", "/alert-channels", {"telegram_token": token, "telegram_chat": "-100123"})
     nothing_else = {"telegram_commands": False, "telegram_problem": "",
-                    "ntfy_url": "", "ntfy_token": False, "ping": False}
+                    "ntfy_url": "", "ntfy_token": False, "ping": False, "delivery": []}
     assert r.json() == {"telegram": True, "telegram_chat": "-100123"} | nothing_else
     db.expire_all()
     assert token not in json.dumps(db.get(Setting, "alerts").value)
@@ -243,3 +243,39 @@ def test_channel_secrets_stay_secret(admin, three, add_user, db, monkeypatch):
                                  {"telegram_chat": "a b"}, {"ntfy_token": "a\nb"}])
 def test_bad_channels(admin, bad):
     assert admin.call("PATCH", "/alert-channels", bad).status_code == 422
+
+
+# -------------------------------------------------------------- Alerts that don't arrive
+def undelivered(admin) -> list:
+    shown = admin.call("GET", "/alert-channels").json()["delivery"]
+    assert admin.call("GET", "/overview").json()["delivery"] == shown
+    return shown
+
+
+def test_a_refused_alert_shows_until_one_arrives(admin, three, inbox, db):
+    _, url, server = inbox
+    admin.call("PATCH", "/alert-channels", {"ntfy_url": url})
+    server.status = 403
+    state(db, memory=93)
+    alerts.once()
+    older(db)
+    alerts.once()
+    first = undelivered(admin)
+    assert [(x["channel"], x["problem"]) for x in first] == [("ntfy", "ntfy answered with error 403")]
+    alerts.once()  # tried again, and refused again
+    assert undelivered(admin) == first  # still since the first time
+    server.status = 200
+    alerts.once()
+    assert undelivered(admin) == []
+
+
+def test_a_refused_test_message_shows_until_the_channel_changes(admin, inbox):
+    _, url, server = inbox
+    admin.call("PATCH", "/alert-channels", {"ntfy_url": url})
+    server.status = 403
+    assert admin.call("POST", "/alert-channels/test").status_code == 502
+    assert [x["channel"] for x in undelivered(admin)] == ["ntfy"]
+    admin.call("PATCH", "/alert-channels", {"ntfy_url": url})  # saved again without a change
+    assert len(undelivered(admin)) == 1
+    admin.call("PATCH", "/alert-channels", {"ntfy_url": ""})
+    assert undelivered(admin) == []

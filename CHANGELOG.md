@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: see when alerts don't arrive
+
+### Added
+- **The overview and Settings, Alerts say when Telegram or ntfy refuses a message or can't be reached,** and since when. Until now this was only in Fleet's log. The notice goes away when a message arrives, or when you change that channel.
+
 ## Unreleased: ask Fleet by Telegram
 
 ### Added
