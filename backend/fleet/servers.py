@@ -229,6 +229,16 @@ def is_online(h: Host) -> bool:
     return h.status == "active" and h.seen_at is not None and now() - h.seen_at < OFFLINE_AFTER
 
 
+def health_of(c: dict[str, Any]) -> str:
+    """The health of a container that still means something. Docker keeps the last result after a container ends."""
+    return str(c.get("health", "")) if c.get("state") == "running" else ""
+
+
+def containers_of(h: Host) -> list[dict[str, Any]]:
+    """The containers of the last report."""
+    return [c | {"health": health_of(c)} for c in (h.containers or {}).get("containers", [])]
+
+
 def problems(h: Host, online: bool) -> list[dict[str, str]]:
     """What needs a look, worst first. The key stays the same while numbers in the text change."""
     if h.status == "blocked":
@@ -250,7 +260,7 @@ def problems(h: Host, online: bool) -> list[dict[str, str]]:
         found.append(("critical", "Low voltage: check the power supply", "voltage"))
     if (s.get("memory") or 0) >= 90:
         found.append(("warning", f"Memory is {s['memory']:.0f}% full", "memory"))
-    for c in (h.containers or {}).get("containers", []):
+    for c in containers_of(h):
         key = f"container {c['name']}"
         if c["health"] == "unhealthy":
             found.append(("critical", f"Container {c['name']} is unhealthy", key))
@@ -308,7 +318,7 @@ def fix_for(h: Host, key: str) -> dict[str, str]:
 
 def show(h: Host, admin: bool, details: bool = False) -> dict[str, Any]:
     online = is_online(h)
-    listed = (h.containers or {}).get("containers", [])
+    listed = containers_of(h)
     data: dict[str, Any] = {
         "id": h.id, "name": h.name, "address": h.address, "status": h.status, "online": online, "seen_at": h.seen_at,
         "error": h.error, "control": h.control,
@@ -357,7 +367,7 @@ def running(c: Reader, db: Db) -> list[dict[str, Any]]:
         of = {"host_id": h.id, "host": h.name, "address": h.address, "customer": h.customer, "control": h.control,
               "online": is_online(h), "agent": agent_of(h), "platform": platform_of(h)}
         known = h.containers or {}
-        for x in known.get("containers", []):
+        for x in containers_of(h):
             product = product_of("container", x["name"], x["image"])
             named = re.fullmatch(r"patfixit_([a-z0-9][a-z0-9-]*)", x["name"])  # not its helpers, such as immich_db
             app = named.group(1) if named else ""

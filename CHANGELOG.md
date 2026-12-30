@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: no alarm for a finished job
+
+### Fixed
+- **A container that is not running is no longer called unhealthy.** Docker keeps the last health result after a container ends, so Fleet's own database update showed as a critical problem although it had succeeded. A container that stopped with an error is still reported, now as a warning with its error number.
+
 ## Unreleased: a Phone tab in the command center
 
 ### Added
