@@ -91,6 +91,9 @@ def type_command(page, line):
 def command_center(page):
     """The command line, and everything that runs, with an app in Docker and one outside it."""
     page.get_by_role("link", name="Command center").click()
+    page.get_by_role("link", name="Phone", exact=True).click()
+    expect(page.locator(".phone")).to_contain_text("patfixit-fleet-app-1", timeout=30000)
+    no_sideways_scroll(page, "15-phone")
     page.get_by_role("link", name="Command line", exact=True).click()
     answer = page.locator(".console article").first
     type_command(page, "docker ps")
