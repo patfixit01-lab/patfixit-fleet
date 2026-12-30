@@ -13,7 +13,7 @@ from sqlalchemy import text
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import __version__, alerts, console, customers, discovery, operations, poller, servers, tokens
+from . import __version__, alerts, bot, console, customers, discovery, operations, poller, servers, tokens
 from .api import router
 from .config import get_settings
 from .db import get_engine
@@ -35,7 +35,7 @@ MAX_BODY = 64 * 1024
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     work = (poller.supervise, operations.supervise, alerts.supervise, alerts.supervise_ping,
-            discovery.supervise, discovery.supervise_checks) if get_settings().poll else ()
+            bot.supervise, discovery.supervise, discovery.supervise_checks) if get_settings().poll else ()
     tasks = [asyncio.create_task(f()) for f in work]
     yield
     for task in tasks:
