@@ -51,3 +51,22 @@ api $FLEET/operations/ID                              # state and output
 - **A server does one thing at a time.** An action that has to wait is accepted with status `queued` and a note. Restarting a server and switching it off never wait: they answer `busy`. The same action for the same thing waits only once: `waits_already`.
 - `POST /operations/list` starts the same action for several apps, also on several servers. It gives one entry for each: the action, or `error`. For `container.start`, `container.stop`, `container.restart`, `app.deploy` and `app.update`, at most 200.
 - `POST /operations` gives one entry for each server: the action, or `error` with the reason it was not started there.
+
+## Command tools
+
+Two scripts in `tools/`, Python only. Link them into a folder on your PATH, for example `~/.local/bin`.
+
+`fleet` uses a token. Put these two lines in `~/.config/patfixit/fleet.env` and run `chmod 600` on it:
+
+```
+FLEET_URL=https://192.0.2.10:7777
+FLEET_TOKEN=pfleet_...
+```
+
+Put Fleet's certificate beside it as `fleet-ca.crt`. Then: `fleet status`, `fleet problems`, `fleet apps`, `fleet logs NAME`,
+`fleet start NAME`, `fleet restart NAME`, `fleet backup`. `fleet install NAME` only says where to approve it.
+
+`healthcheck` needs no token and changes nothing. It reports containers, published ports, disk, memory, firewall,
+the age of each app's newest backup, and whether Fleet installs from the same
+`patfixit.sh`. It exits with 1 when something is broken. Backup folders belong to root: run it with `sudo` to
+see them.

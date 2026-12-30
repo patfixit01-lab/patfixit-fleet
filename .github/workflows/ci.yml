@@ -22,6 +22,8 @@ jobs:
         run: shellcheck install.sh deploy/*.sh tools/*.sh backend/fleet/agent/join.sh
       - name: Which version the installer's upgrade chooses
         run: sudo CI=true deploy/test-upgrade.sh
+      - name: Command tools
+        run: python3 -m unittest discover -s tools/tests -v
       - name: Backend tools
         run: python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q --require-hashes -r backend/requirements-dev.lock
       - name: Lint and types
