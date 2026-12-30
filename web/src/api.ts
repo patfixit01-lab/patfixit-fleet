@@ -5,10 +5,12 @@ export interface User {
   id: number; username: string; role: Role; status: "pending" | "active" | "disabled";
   code_ready: boolean; created_at: string; self: boolean; all_customers: boolean; customers: number[];
 }
+export interface Delivery { channel: string; problem: string; since: string }
 export interface Overview {
   version: string; accounts_waiting: number | null;
   backup: { on: boolean; problem: string | null; good_at: string | null; copied: boolean } | null;  // null: not an admin
   certificate: { ends_at: string | null; problem: string | null } | null;
+  delivery: Delivery[] | null;  // channels that did not take the last message
   servers: { total: number; online: number; containers_running: number | null; containers_total: number | null;
     problems: number | null; waiting: number | null };
 }

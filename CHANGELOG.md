@@ -15,6 +15,11 @@
 ### Added
 - **Ask your bot how things are:** `/status`, `/problems` and `/containers NAME`. It is off until you tick "Answer my questions" under Settings, Alerts. Only your own chat number gets an answer, and nothing can be changed from there. [How](README.md#ask-fleet-by-telegram)
 
+## Unreleased: see when alerts don't arrive
+
+### Added
+- **The overview and Settings, Alerts say when Telegram or ntfy refuses a message or can't be reached,** and since when. Until now this was only in Fleet's log. The notice goes away when a message arrives, or when you change that channel.
+
 ## Unreleased: the same address at two customers
 
 ### Changed
