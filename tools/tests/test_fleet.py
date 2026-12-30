@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -117,6 +118,13 @@ class Reading(Base):
         self.assertIn("server1", out)
         self.assertIn("41/41", out)
         self.assertEqual(Fake.seen[0][3], f"Bearer {TOKEN}")
+
+    def test_a_server_that_was_never_read(self):
+        Fake.routes[("GET", "/api/v1/hosts")][1][0] |= {
+            "online": False, "containers_running": None, "containers_total": None}
+        out = self.run_cli("status")[1]
+        self.assertNotIn("None", out)
+        self.assertIn("OFFLINE", out)
 
     def test_logs_resolves_short_name(self):
         code, out = self.run_cli("logs", "jellyfin", "--lines", "20")
@@ -241,6 +249,34 @@ class Actions(Base):
         code, out = self.run_cli("restart", "jellyfin")
         self.assertEqual(code, 1)
         self.assertIn("before you try again", out)
+
+    def test_lost_after_the_start_says_so(self):
+        """Without this, someone would restart the app a second time."""
+        self.operation("succeeded")
+        real = fleet.request
+
+        def lost(cfg, method, path, body=None):
+            if path.startswith("/operations/"):
+                cfg = fleet.Config("https://127.0.0.1:1", cfg.token, cfg.ca)
+            return real(cfg, method, path, body)
+        with mock.patch.object(fleet, "request", lost):
+            code, out = self.run_cli("restart", "jellyfin")
+        self.assertEqual(code, 1)
+        self.assertIn("was started", out)
+        self.assertIn("before you try again", out)
+
+    def test_no_answer_to_a_start_is_not_called_unreachable(self):
+        self.operation("succeeded")
+        real = urllib.request.OpenerDirector.open
+
+        def silent(opener, req, *args, **kw):
+            if req.get_method() == "POST":
+                raise TimeoutError("The read operation timed out")
+            return real(opener, req, *args, **kw)
+        with mock.patch("urllib.request.OpenerDirector.open", silent):
+            code, out = self.run_cli("restart", "jellyfin")
+        self.assertEqual(code, 1)
+        self.assertIn("may have started", out)
 
     def test_busy_shows_message(self):
         message = "Another action is still running on this server."

@@ -57,7 +57,8 @@ def containers(lines: list[str]) -> list[Finding]:
     found = []
     for c in map(json.loads, lines):
         bad = c["State"] != "running" or "(unhealthy)" in c["Status"]
-        level = "broken" if bad else "warn" if "(health: starting)" in c["Status"] else "ok"
+        done = c["Status"].startswith("Exited (0)")  # a finished job, or an app that someone stopped
+        level = "warn" if done else "broken" if bad else "warn" if "(health: starting)" in c["Status"] else "ok"
         found.append(Finding(level, "container", f"{c['Names']}: {c['Status']}"))
     return found or [Finding("warn", "container", "There are no containers.")]
 
@@ -66,9 +67,11 @@ def published(lines: list[str]) -> list[tuple[str, int]]:
     """Where to knock for every published TCP port."""
     found = set()
     for c in map(json.loads, lines):
-        for address, number in re.findall(r"([0-9.]+):(\d+)->\d+/tcp", c["Ports"]):
-            found.add(("127.0.0.1" if address == "0.0.0.0" else address, int(number)))
-    return sorted(found, key=lambda x: x[1])
+        for address, first, last in re.findall(r"(\S+):(\d+)(?:-(\d+))?->[\d-]+/tcp", c["Ports"]):
+            found |= {(address.strip("[]"), n) for n in range(int(first), int(last or first) + 1)}
+    found -= {("::", n) for address, n in found if address == "0.0.0.0"}  # the same port, once is enough
+    here = {"0.0.0.0": "127.0.0.1", "::": "::1"}
+    return sorted({(here.get(address, address), n) for address, n in found}, key=lambda x: (x[1], x[0]))
 
 
 def port(host: str, number: int, timeout: float = 4) -> Finding:

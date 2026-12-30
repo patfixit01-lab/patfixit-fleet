@@ -66,7 +66,7 @@ FLEET_TOKEN=pfleet_...
 Put Fleet's certificate beside it as `fleet-ca.crt`. Then: `fleet status`, `fleet problems`, `fleet apps`, `fleet logs NAME`,
 `fleet start NAME`, `fleet restart NAME`, `fleet backup`. `fleet install NAME` only says where to approve it.
 
-`healthcheck` needs no token and changes nothing. It reports containers, published ports, disk, memory, firewall
+`healthcheck` needs no token and changes nothing. It reports containers, published ports, disk, memory, firewall,
 the age of each app's newest backup, and whether Fleet installs from the same
 `patfixit.sh`. It exits with 1 when something is broken. Backup folders belong to root: run it with `sudo` to
 see them.

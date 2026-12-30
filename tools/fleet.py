@@ -70,6 +70,9 @@ def request(cfg: Config, method: str, path: str, body: dict | None = None) -> An
         reason = getattr(e, "reason", e)
         if isinstance(reason, ssl.SSLError):
             raise FleetError(f"Fleet's certificate was refused, nothing was sent: {reason}") from None
+        if method == "POST" and not isinstance(e, urllib.error.URLError):  # it was sent, only the answer is missing
+            raise FleetError("Fleet didn't answer. The action may have started: look in Fleet before you try again."
+                             ) from None
         raise FleetError(f"I can't reach Fleet at {cfg.url}: {reason}") from None
     except http.client.HTTPException:
         raise FleetError("The answer broke off. Look in Fleet before you try an action again.") from None
@@ -91,8 +94,9 @@ def resolve(rows: list[dict], name: str, server: str | None) -> dict:
 def status(cfg: Config, args: argparse.Namespace) -> int:
     for h in request(cfg, "GET", "/hosts"):
         state = "online" if h["online"] else "OFFLINE"
-        print(f"{h['name']}: {state}, {h['containers_running']}/{h['containers_total']} containers running, "
-              f"{len(h['problems'])} problems")
+        running = "containers not read yet" if h["containers_total"] is None else (
+            f"{h['containers_running']}/{h['containers_total']} containers running")
+        print(f"{h['name']}: {state}, {running}, {len(h['problems'])} problems")
     return 0
 
 
@@ -130,7 +134,11 @@ def wait(cfg: Config, op_id: str, timeout: float = 180) -> dict:
         raise FleetError("Fleet's answer makes no sense.")
     until = time.monotonic() + timeout
     while True:
-        op = request(cfg, "GET", f"/operations/{op_id}")
+        try:
+            op = request(cfg, "GET", f"/operations/{op_id}")
+        except FleetError as e:
+            raise FleetError(f"The action was started, but I lost sight of it. Look in Fleet before you try again. {e}"
+                             ) from None
         if op["status"] in ("succeeded", "failed", "unknown"):
             return op
         if time.monotonic() > until:

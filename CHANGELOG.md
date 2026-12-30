@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: command tools, and no false alarm for a local app
+
+### Added
+- **`tools/fleet.py`:** status, problems, apps, logs, start, restart and backup from the command line, with an API token.
+- **`tools/healthcheck.py`:** a report of the server it runs on. It reads only.
+
+### Fixed
+- **An app that only listens on its own server is no longer reported as not answering.** Its check pauses, and goes on when the app can be reached again.
+
 ## Unreleased: starting several actions at the same moment
 
 ### Fixed

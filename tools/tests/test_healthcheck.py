@@ -39,6 +39,9 @@ class Containers(unittest.TestCase):
     def test_exited_container_is_broken(self):
         self.assertEqual(health.containers([row("exited", "Exited (1) 2 minutes ago")])[0].level, "broken")
 
+    def test_finished_job_is_no_failure(self):
+        self.assertEqual(health.containers([row("exited", "Exited (0) 2 hours ago")])[0].level, "warn")
+
     def test_unhealthy_is_broken(self):
         self.assertEqual(health.containers([row(status="Up 1 hour (unhealthy)")])[0].level, "broken")
 
@@ -51,6 +54,12 @@ class Containers(unittest.TestCase):
     def test_published_ports(self):
         ports = "0.0.0.0:8031->80/tcp, [::]:8031->80/tcp, 127.0.0.1:9292->8080/tcp, 5432/tcp, 0.0.0.0:53->53/udp"
         self.assertEqual(health.published([row(ports=ports)]), [("127.0.0.1", 8031), ("127.0.0.1", 9292)])
+
+    def test_ranges_and_ipv6(self):
+        """Docker writes neighbouring ports as one range."""
+        ports = "0.0.0.0:80-82->80-82/tcp, [::]:80-82->80-82/tcp, [::]:9000->9000/tcp, [::1]:9100->9100/tcp"
+        self.assertEqual(health.published([row(ports=ports)]), [
+            ("127.0.0.1", 80), ("127.0.0.1", 81), ("127.0.0.1", 82), ("::1", 9000), ("::1", 9100)])
 
 
 class Ports(unittest.TestCase):
