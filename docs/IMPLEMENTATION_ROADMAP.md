@@ -1,5 +1,19 @@
 # Implementation roadmap
 
+## Next, since 31 December 2026
+
+Finish and secure before adding more. This order comes before the open points of the plans below.
+
+| Step | Result | Waits for |
+|---|---|---|
+| 1 | The new state right after an action | - |
+| 2 | Backup overview for all servers, alert for a late backup | The owner's signing key, to update servers with one approval |
+| 3 | Restore tests with a history, alert for an untested backup | Step 2 |
+| 4 | Backup report for each customer | Step 3 |
+| 5 | Decide about an agent on each server, from measurements | Step 4. Today: no, [decisions 25 and 26](DECISIONS.md) |
+
+Design: [tested backups](superpowers/specs/2026-12-31-tested-backups-design.md). **On hold until then:** Home Assistant, new integrations, voice commands that change something.
+
 ## The master plan of 26 December 2026
 
 This order counts now. The older phases F0 to F9 are below, because other documents name them.

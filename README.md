@@ -338,7 +338,8 @@ Details and limits: [security and operations](docs/SECURITY-AND-OPERATIONS.md).
 | F3 | Control, app catalog, backups, command center, customers, services, command line | Done |
 | 0.5 | Windows servers, discovery, Integrations Center, safe updates | Done |
 | 0.6 | Customers kept apart, command center, nightly backups, releases | **This version** |
-| Next | Schedules for checks, a second lock between customers in the database | Planned |
+| Next | [Tested backups](docs/superpowers/specs/2026-12-31-tested-backups-design.md) for every server: overview, restore tests, alerts, a report for each customer | Planned |
+| Later | Schedules for checks, a second lock between customers in the database | Planned |
 | F4 | SAFE TO UNPLUG and maintenance mode. Needs a test on real hardware | Planned |
 | F5, F6 | Proxmox, and a decision about a terminal | Planned |
 
