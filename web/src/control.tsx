@@ -137,7 +137,7 @@ function took(op: Operation): string {
 }
 
 /** One action, with output that grows while it runs. */
-export function Live({ id: first, close, ended, jump = false }: { id: string; jump?: boolean; close?: () => void; ended?: () => void }) {
+export function Live({ id: first, close, ended, jump = false }: { id: string; jump?: boolean; close?: () => void; ended?: (op: Operation) => void }) {
   const [id, setId] = useState(first);  // "Try again" shows the new one here
   const [op, setOp] = useState<Operation>();
   const [bad, setBad] = useState("");
@@ -151,7 +151,7 @@ export function Live({ id: first, close, ended, jump = false }: { id: string; ju
         const next = await api<Operation>("GET", `/operations/${id}`, undefined, true);
         if (!on) return;
         setOp(next); setBad(""); again = isOpen(next);
-        if (!again) ended?.();
+        if (!again) ended?.(next);
       } catch (e) { if (on) setBad(message(e)); again = !(e instanceof ApiError && [401, 404].includes(e.status)); }
       if (on && again) timer = setTimeout(load, pause = Math.min(1000, pause * 1.4));
     };

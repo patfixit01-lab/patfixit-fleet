@@ -1,10 +1,11 @@
 /** The command center: one tab for each kind of work. A question and the running action stay above all tabs. */
-import { useCallback, useEffect, useState } from "react";
-import { type Action, type Answered, api, type AppList, type Host, type Me, type Operation, type Running } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type Action, type Answered, api, type AppList, type Host, type HostDetails, type Me, type Operation, type Running } from "./api";
 import { Live, Notes, Question, Status } from "./control";
 import { AppPage, FixPage } from "./details";
 import { DiscoveryPanel } from "./discovery";
 import { useFreshCode } from "./fresh";
+import { newer, until } from "./newer";
 import { Phone } from "./phone";
 import { type Ask, CommandLine, Everything } from "./running";
 import { Details, State } from "./servers";
@@ -38,9 +39,16 @@ export function CommandCenter({ me, detail }: { me: Me; detail: string }) {
   }, [can]);
   const started = useCallback((id: string) => { setAsked(undefined); setShown(id); }, []);
   const reload = running.reload;
-  // The server reads its containers again right after an action. That takes a moment.
+  // Fleet reads the containers again right after an action. How long that takes depends on the server.
+  const waiting = useRef(0);
+  useEffect(() => () => { waiting.current++; }, []);
   const [round, setRound] = useState(0);
-  const ended = useCallback(() => { setRound((n) => n + 1); setTimeout(() => void reload(true), 3000); }, [reload]);
+  const ended = useCallback(async (op: Operation) => {
+    const mine = ++waiting.current, needed = () => mine === waiting.current;
+    setRound((n) => n + 1);
+    await until(async () => newer((await api<HostDetails>("GET", `/hosts/${op.host_id}`, undefined, true)).containers_at, op.finished_at), needed);
+    if (needed()) void reload();
+  }, [reload]);
   const ready = hosts?.filter(usable) ?? [];
   const others = hosts?.filter((h) => !usable(h)) ?? [];
   const tabs = (Object.keys(TABS) as Tab[]).filter((t) => t !== "install" || !actions || can("app.deploy"));

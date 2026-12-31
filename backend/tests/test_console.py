@@ -3,8 +3,9 @@ import asyncio
 import importlib.util
 import json
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import select
@@ -15,7 +16,7 @@ from fleet.models import AuditEntry, Host
 from fleet.reports import ContainerReport
 
 from .test_control import act, end_all, go, new_id, pi  # noqa: F401  (act and pi are fixtures)
-from .test_servers import join, report  # noqa: F401
+from .test_servers import CONTAINERS, join, report  # noqa: F401
 
 AGENT = Path(__file__).parents[1] / "fleet" / "agent"
 
@@ -279,6 +280,33 @@ def test_asking_for_new_numbers_does_not_wait_after_failures(monkeypatch):
         task.cancel()
     asyncio.run(main())
     assert len(tries) == 2
+
+
+def test_containers_have_the_time_when_the_look_began(monkeypatch):
+    """An action that ends while Fleet is reading is not in that answer, so the answer must not look newer."""
+    asked, saved = [], []
+
+    async def ask(connection, word, seconds, say=b""):
+        if word == "host":
+            return json.dumps(report()).encode()
+        asked.append(datetime.now(UTC))
+        await asyncio.sleep(0.3)
+        return json.dumps(CONTAINERS).encode()
+
+    async def connect(t):
+        return MagicMock()
+    monkeypatch.setattr(poller, "connect", connect)
+    monkeypatch.setattr(poller, "ask", ask)
+    monkeypatch.setattr(poller, "save", lambda i, values, metric=None: saved.append(values))
+
+    async def main():
+        task = asyncio.create_task(poller.watch(
+            poller.Target(id=7, name="x", address="", port=1, host_key="", private_key="")))
+        await asyncio.sleep(1)
+        task.cancel()
+    asyncio.run(main())
+    looks = [v["containers_at"] for v in saved if "containers_at" in v]
+    assert looks and looks[0] <= asked[0]
 
 
 def test_every_command_in_the_help_works(admin, told):

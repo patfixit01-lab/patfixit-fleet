@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased: the new state right after an action
+
+### Fixed
+- **After an action, the command center could go on showing the old state for up to 10 seconds.** It loaded the list again after a fixed 3 seconds, also when the server had not answered yet. Now it waits for a look at the containers that began after the action ended, for at most 30 seconds. "Look again" on a server's page does the same.
+- **The time of the last look at the containers is now when it began, not when it ended.** An action that ended during a look could seem to be included in it.
+
 ## Unreleased: a hostname that is not lost
 
 ### Fixed
