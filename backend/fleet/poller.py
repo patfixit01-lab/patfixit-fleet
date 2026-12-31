@@ -182,9 +182,9 @@ async def watch(t: Target) -> None:
                 await run_in_threadpool(save, t.id, {"system": data, "seen_at": datetime.now(UTC), "error": ""}, metric)
                 if now >= next_containers or t.id in look_again:
                     look_again.discard(t.id)
+                    began = datetime.now(UTC)  # an action that ends during the look may be missing in it
                     found = parse(ContainerReport, await ask(connection, "containers", 45))
-                    await run_in_threadpool(save, t.id, {"containers": found.model_dump(),
-                                                         "containers_at": datetime.now(UTC)})
+                    await run_in_threadpool(save, t.id, {"containers": found.model_dump(), "containers_at": began})
                     next_containers = now + pace(report.platform)[1]
             except KeyChanged as e:
                 await run_in_threadpool(block, t.id, str(e))

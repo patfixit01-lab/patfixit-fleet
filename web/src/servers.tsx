@@ -5,6 +5,7 @@ import { Apps, ContainerButtons, ControlArea, Services } from "./control";
 import { byCustomer } from "./several";
 import { FixLink } from "./details";
 import { SshButton } from "./ssh";
+import { newer, until } from "./newer";
 import { ago, duration, Field, Form, message, Notice, size, useLoad, when } from "./ui";
 
 const level = (percent: number, warn = 85, bad = 95) => (percent >= bad ? "bad" : percent >= warn ? "warn" : "");
@@ -214,7 +215,9 @@ export function Details({ id, admin, operator, embedded = false }: { id: number;
   };
   const look = async () => {
     setLooking(true);
-    try { await api("POST", `/hosts/${id}/refresh`); await new Promise((r) => setTimeout(r, 2500)); await reload(); setBad(""); } catch (e) { setBad(message(e)); }
+    try { await api("POST", `/hosts/${id}/refresh`); const before = h.containers_at ?? new Date(0).toISOString();
+      await until(async () => newer((await api<HostDetails>("GET", `/hosts/${id}`, undefined, true)).containers_at, before), () => true, 15_000);
+      await reload(); setBad(""); } catch (e) { setBad(message(e)); }
     setLooking(false);
   };
   const containers = h.containers.filter((c) => `${c.name} ${c.image} ${c.project}`.toLowerCase().includes(search.toLowerCase()))
